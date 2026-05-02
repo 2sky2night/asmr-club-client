@@ -10,23 +10,28 @@ This skill automates the release preparation workflow for the ASMR Club Client F
 ## Workflow A: Full Release Preparation
 
 1. **Determine the next version**:
-   - Ask the user for the target version (e.g., `0.0.2`).
+   - Ask the user for the target version (e.g., `0.4.0`).
    - Determine the next build number by checking `pubspec.yaml`.
 
 2. **Update `pubspec.yaml`**:
    - Update the `version` field to `target_version+next_build_number`.
 
-3. **Git Tagging**:
-   - Create a Git tag: `git tag v{target_version}`.
-   - Push the tag: `git push origin v{target_version}`.
-
-4. **Generate Changelog**:
-   - Run `git-cliff -o CHANGELOG.md` to generate the update log based on commits since the last tag.
-
-5. **Commit Changes**:
+3. **Commit and Push Code**:
    - Stage changes: `git add .`.
    - Commit with message: `chore: bump version to v{target_version}`.
    - Push code: `git push`.
+
+4. **Git Tagging**:
+   - Create a Git tag: `git tag v{target_version}`.
+   - Push the tag: `git push origin v{target_version}`.
+
+5. **Generate Changelog**:
+   - Run `git-cliff -o CHANGELOG.md` to generate the update log based on commits since the last tag.
+
+6. **Sync Changelog**:
+   - Stage the generated file: `git add CHANGELOG.md`.
+   - Commit with message: `chore: update changelog for v{target_version}`.
+   - Push final changes: `git push`.
 
 ## Workflow B: Generate Release Notes from Documentation
 
@@ -82,13 +87,14 @@ When the user provides release documentation or asks to generate release content
 ## Example Usage
 
 ### Example 1: Full Release
-User: "Prepare a release for version 0.1.0"
+User: "Prepare a release for version 0.4.0"
 Assistant: 
-1. Reads `pubspec.yaml` (current: `0.0.1+1`).
-2. Updates `pubspec.yaml` to `0.1.0+2`.
-3. Runs `git tag v0.1.0` and `git push origin v0.1.0`.
-4. Runs `git-cliff -o CHANGELOG.md`.
-5. Commits and pushes the updated `pubspec.yaml` and `CHANGELOG.md`.
+1. Reads `pubspec.yaml` (current: `0.3.0+4`).
+2. Updates `pubspec.yaml` to `0.4.0+5`.
+3. Commits and pushes the version change.
+4. Runs `git tag v0.4.0` and `git push origin v0.4.0`.
+5. Runs `git-cliff -o CHANGELOG.md`.
+6. Commits and pushes the updated `CHANGELOG.md`.
 
 ### Example 2: Generate Release Notes
 User: "Generate release notes from this content: 修复了网络图片加载问题,增加了占位图标"
