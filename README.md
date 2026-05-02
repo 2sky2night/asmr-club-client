@@ -104,24 +104,28 @@ lib/
 **当前版本：** `0.2.0+4`（v0.2.0）
 
 ### 发布流程
-1. **创建 Git 标签**：
+1. **提交并推送代码**：
    ```bash
-   git tag v0.0.2
-   git push origin v0.0.2
+   git add .
+   git commit -m "feat: your feature description"
+   git push
    ```
 
-2. **生成更新日志**：
+2. **创建并推送 Git 标签**：
+   ```bash
+   git tag v0.4.0
+   git push origin v0.4.0
+   ```
+
+3. **生成更新日志**：
    ```bash
    git-cliff -o CHANGELOG.md
    ```
 
-3. **更新 pubspec.yaml**：
-   修改 `version: 0.0.2+2`（版本号与标签对应，构建号递增）。
-
-4. **推送代码**：
+4. **同步日志文件**：
    ```bash
-   git add .
-   git commit -m "chore: bump version to v0.0.2"
+   git add CHANGELOG.md
+   git commit -m "chore: update changelog for v0.4.0"
    git push
    ```
 

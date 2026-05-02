@@ -56,11 +56,15 @@
 - **退出确认**：使用 `PopScope` 拦截返回键，点击退出时弹出二次确认对话框。
 - **安全退出**：使用 `SystemNavigator.pop()` 正确关闭 Android 应用，避免黑屏问题。
 
-### 4.1 版本管理
+### 4.1 版本管理与发布流程
 - **版本号定义**：在 `pubspec.yaml` 中定义 `version: x.y.z+build_number`。
-- **Changelog 生成**：使用 `git-cliff` 工具。
-  - 流程：`git tag v{x.y.z}` -> 运行 `git-cliff -o CHANGELOG.md`。
-  - 配置文件：`cliff.toml`。
+- **标准发布步骤**：
+  1. **提交代码**：执行 `git add .` 和 `git commit -m "..."`，确保所有改动已进入本地仓库。
+  2. **推送代码**：执行 `git push`，将最新代码同步至远程分支。
+  3. **创建标签**：执行 `git tag v{x.y.z}` 并在当前 HEAD 处打标，随后 `git push origin v{x.y.z}`。
+  4. **生成日志**：运行 `git-cliff -o CHANGELOG.md`。工具会自动抓取上一个标签到当前标签之间的 Commit 记录。
+  5. **同步日志**：将生成的 `CHANGELOG.md` 再次 Commit 并 Push。
+- **配置文件**：使用根目录下的 `cliff.toml` 定制日志格式。
 - **动态版本显示**：在“关于页面”通过 `package_info_plus` 读取并展示当前版本号。
 
 ### 4.2 权限配置
