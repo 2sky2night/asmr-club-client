@@ -1,0 +1,77 @@
+# ASMR Club Client 开发指引
+
+## 项目概览
+
+ASMR Club Client 是一个 Flutter 本地音频播放器，核心场景是扫描用户选择的目录，识别 Bilibili 缓存中的 `entry.json` 与音频文件（优先 `audio.m4s`，兼容 `.mp3`），并将媒体元数据持久化到 SQLite 播放列表。
+
+- 主要实现与原生适配集中在 Android；其他平台目录目前主要是 Flutter 脚手架。
+- 隐私边界是只扫描用户明确选择的目录，不应扩大为全盘扫描。
+- 项目以中文 UI 文案和中文注释为主。
+
+## 常用命令
+
+```bash
+flutter pub get
+flutter analyze
+flutter test
+flutter run
+flutter build apk --debug
+flutter build apk --release
+```
+
+- `pubspec.yaml` 要求 Dart SDK `^3.11.5`，静态检查使用 `flutter_lints`（见 `analysis_options.yaml`）。
+- CI 位于 `.github/workflows/build-apk.yml`：Java 17、Flutter stable，在推送到 `main`、PR 或手动触发时构建 release APK 并上传产物。
+- 修改原生代码后，至少应验证 Android 真机或模拟器上的目录选择、扫描和播放流程。
+
+## 架构地图
+
+### 应用入口与导航
+
+- `lib/main.dart`：初始化 `AudioService`（失败时回退到普通 `PlayerProvider`），通过 `MultiProvider` 注入 `PlayerProvider` 和 `ThemeProvider`。
+- 路由：`/` 主导航、`/scan` 扫描页、`/about` 关于页、`/cache-management` 缓存管理页。
+- 主导航包含“首页”“设置”两个底部 Tab；返回键由 `PopScope` 拦截，先关闭沉浸式播放器，再弹出退出确认。
+
+### 数据与状态
+
+- `lib/models/music.dart`：`Music` 模型字段为 `id`、`title`、`path`、`coverUrl`、`author`，负责 SQLite Map 与对象互转。
+- `lib/services/database_service.dart`：单例 `DatabaseService`，数据库 `asmr_club.db` 当前版本为 2；`music` 表按 `path` 唯一去重，`search_history` 表保存搜索历史。
+- 修改表结构时必须提升数据库版本并补充 `onUpgrade` 迁移，不要直接破坏已有安装的数据。
+- `lib/providers/player_provider.dart`：`PlayerProvider` 同时继承 `BaseAudioHandler` 和 `ChangeNotifier`，负责播放列表、当前索引、播放模式、搜索、沉浸式状态，以及系统媒体通知栏的 `playbackState`/`mediaItem`。
+- `lib/providers/theme_provider.dart`：主题模式保存在 `SharedPreferences` 的 `isDarkMode` 键中，默认浅色。
+- `lib/pages/cache_management_page.dart`：清理图片缓存与搜索历史；`lib/pages/settings_page.dart` 提供主题等设置入口。
+
+### 扫描链路
+
+- `lib/pages/scan_page.dart` 订阅 `com.example.asmr_club_client/scan_progress` 的 `EventChannel` 展示实时发现的条目，并调用 `MediaScanner.scanBilibiliCache`。
+- `lib/services/media_scanner.dart` 通过 `com.example.asmr_club_client/path_resolver` 的 `MethodChannel` 调用原生 `scanBilibiliCacheNative`，把返回结果转换为 `Music`，经数据库按路径去重后批量写入，并返回 `success`/`failed` 统计。
+- `android/app/src/main/kotlin/com/example/asmr_club_client/MainActivity.kt` 实现原生扫描、SAF（`DocumentFile`）读取、`entry.json` 元数据解析和可播放 URI 解析：
+  - 扫描从用户选择的根目录开始，跳过系统目录，并限制递归深度（当前代码为 `depth > 8` 时停止）。
+  - 音频文件匹配 `.mp3` 和 `audio.m4s`；同一目录存在 `audio.m4s` 时优先使用它。
+  - 标题、作者、封面来自 `entry.json` 的 `title`、`owner_name`、`cover`；缺失时使用文件名和“本地音乐”等默认值。
+  - 扫描在后台线程执行，进度事件通过主线程推送到 Flutter；不要阻塞 Android 主线程。
+
+### 播放链路
+
+- `PlayerProvider.playAt` 先通过原生 `getPlayableUri` 获取 SAF `content://` URI，失败时才回退到本地文件路径，再交给 `just_audio` 播放。
+- 播放、暂停、上一首/下一首、单曲循环、列表顺序、列表循环、搜索过滤和沉浸式切换都在 `PlayerProvider` 中维护，并通过 `notifyListeners()` 通知 UI。
+- 原生通道名称、方法名和返回字段是 Dart 与 Kotlin 的接口契约，修改时需同步两端并保持向后兼容。
+
+### 版本与发布
+
+- 版本号以 `pubspec.yaml` 的 `version: Major.Minor.Patch+Build` 为准（当前为 `0.4.0+5`）。
+- `CHANGELOG.md` 作为 Flutter asset 打包，由关于页通过 `rootBundle` 读取；提交信息遵循 Conventional Commits，日志格式由根目录 `cliff.toml` 配置。
+- 发布流程按 README：更新版本号、提交并推送、打 `vX.Y.Z` 标签、使用 `git-cliff` 生成并同步 `CHANGELOG.md`。
+
+## 开发约定
+
+- 保持现有分层：页面在 `lib/pages/`，可复用组件在 `lib/widgets/`，业务服务在 `lib/services/`，状态在 `lib/providers/`，模型在 `lib/models/`。
+- 状态管理优先沿用 `Provider` + `ChangeNotifier`；异步状态变化后调用 `notifyListeners()`，Widget 异步回调使用 `mounted` 保护，避免在 `dispose` 后 `setState`。
+- 不要绕过用户目录边界；改动扫描逻辑时保留根目录校验、系统目录排除和路径去重，避免引入全盘扫描或重复条目。
+- 改动数据库、原生通道或播放状态时，同步检查相关页面、服务与平台端调用，避免只改单侧。
+- 遵循现有中文文案、注释和 `flutter_lints` 风格；非必要不新增依赖。
+
+## 测试与已知现状
+
+- 当前 `test/widget_test.dart` 仍是 Flutter 模板的计数器冒烟测试，与现有应用不匹配；不要把“现有测试通过”当作功能验证。改动核心逻辑时，优先补充针对性的单元/Widget 测试，并在有 Flutter SDK 的环境中运行 `flutter analyze` 和 `flutter test`。
+- README 和旧版项目说明可能滞后于源码（例如扫描深度、路径去重实现、版本号等）；发生冲突时以当前代码和 `pubspec.yaml` 为准，并顺手修正相关文档。
+- 当前工作区没有 `flutter`/`dart` 命令时，可先完成静态检查和代码审查，但不要声称已运行构建或测试。
