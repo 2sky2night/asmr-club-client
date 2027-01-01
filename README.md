@@ -112,30 +112,12 @@ lib/
 **当前版本：** `0.4.0+5`（v0.4.0）
 
 ### 发布流程
-1. **提交并推送代码**：
-   ```bash
-   git add .
-   git commit -m "feat: your feature description"
-   git push
-   ```
+发布由维护者使用的 `asmr-club-release` 发布 skill 自动完成。模型会根据上次发布以来的用户可见变化判断版本号，生成中文更新说明，同步应用内更新日志，并在检查通过后提交、打标签和发布 GitHub Release。
 
-2. **创建并推送 Git 标签**：
-   ```bash
-   git tag v0.4.0
-   git push origin v0.4.0
-   ```
-
-3. **生成更新日志**：
-   ```bash
-   git-cliff -o CHANGELOG.md
-   ```
-
-4. **同步日志文件**：
-   ```bash
-   git add CHANGELOG.md
-   git commit -m "chore: update changelog for v0.4.0"
-   git push
-   ```
+- `0.x` 阶段不会自动发布 `1.0.0`；新功能或重要变化递增次版本号，仅修复问题递增修订号。
+- 每次发布都会递增构建号，应用内更新日志与 GitHub Release 使用同一份内容。
+- 正式 APK 使用专用签名，并同时提供 SHA-256 校验文件。
+- Android 签名和 GitHub 发布权限只需在首次使用前配置一次，之后无需逐步操作。
 
 ## 🤝 贡献
 

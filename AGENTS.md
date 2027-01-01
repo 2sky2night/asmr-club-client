@@ -20,7 +20,8 @@ flutter build apk --release
 ```
 
 - `pubspec.yaml` 要求 Dart SDK `^3.11.5`，静态检查使用 `flutter_lints`（见 `analysis_options.yaml`）。
-- CI 位于 `.github/workflows/build-apk.yml`：Java 17、Flutter stable，在推送到 `main`、PR 或手动触发时构建 release APK 并上传产物。
+- CI 位于 `.github/workflows/ci.yml`：使用 Java 17 和 Flutter 3.41.9，在推送到 `main`、PR 或手动触发时运行发布工具测试、`flutter analyze`、`flutter test` 并构建 APK 产物。
+- 发布位于 `.github/workflows/release.yml`：由 `v*` 标签触发，校验版本与更新日志、重新运行检查、使用正式签名构建 APK，并以草稿方式上传产物和校验文件后再公开 Release。
 - 修改原生代码后，至少应验证 Android 真机或模拟器上的目录选择、扫描和播放流程。
 
 ## 架构地图
@@ -60,7 +61,8 @@ flutter build apk --release
 
 - 版本号以 `pubspec.yaml` 的 `version: Major.Minor.Patch+Build` 为准（当前为 `0.4.0+5`）。
 - `CHANGELOG.md` 作为 Flutter asset 打包，由关于页通过 `rootBundle` 读取；提交信息遵循 Conventional Commits，日志格式由根目录 `cliff.toml` 配置。
-- 发布流程按 README：更新版本号、提交并推送、打 `vX.Y.Z` 标签、使用 `git-cliff` 生成并同步 `CHANGELOG.md`。
+- 发布使用 `asmr-club-release` skill：自动确定版本号、生成面向用户的 `CHANGELOG.md`、更新 `pubspec.yaml` 与 README、等待 CI 后打 `vX.Y.Z` 标签并核验 GitHub Release。`0.x` 阶段不会自动升到 `1.0.0`，构建号每次递增。
+- Android 正式签名由 GitHub Secrets 提供：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`；不得把密钥或密码写入仓库。
 
 ## 开发约定
 
@@ -72,6 +74,6 @@ flutter build apk --release
 
 ## 测试与已知现状
 
-- 当前 `test/widget_test.dart` 仍是 Flutter 模板的计数器冒烟测试，与现有应用不匹配；不要把“现有测试通过”当作功能验证。改动核心逻辑时，优先补充针对性的单元/Widget 测试，并在有 Flutter SDK 的环境中运行 `flutter analyze` 和 `flutter test`。
+- 当前 Dart 测试主要覆盖诊断日志，`tool/` 下另有发布工具测试；不要把“现有测试通过”当作完整功能验证。改动核心逻辑时，优先补充针对性的单元/Widget 测试，并在有 Flutter SDK 的环境中运行 `flutter analyze` 和 `flutter test`。
 - README 和旧版项目说明可能滞后于源码（例如扫描深度、路径去重实现、版本号等）；发生冲突时以当前代码和 `pubspec.yaml` 为准，并顺手修正相关文档。
 - 当前工作区没有 `flutter`/`dart` 命令时，可先完成静态检查和代码审查，但不要声称已运行构建或测试。
