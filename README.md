@@ -8,7 +8,7 @@
 
 | 首页（播放列表） | 沉浸式播放器 | 设置界面 | 音频导入 |
 | --- | --- | --- | --- |
-| ![首页](docs/screenshots/首页.jpg) | ![播放器](docs/screenshots/播放器.jpg) | ![设置](docs/screenshots/设置.jpg) | ![扫描](docs/screenshots/扫描.jpg) |
+| <img src="docs/screenshots/首页.jpg" width="180" alt="首页"> | <img src="docs/screenshots/播放器.jpg" width="180" alt="播放器"> | <img src="docs/screenshots/设置.jpg" width="180" alt="设置"> | <img src="docs/screenshots/扫描.jpg" width="180" alt="扫描"> |
 
 ## ✨ 主要功能
 

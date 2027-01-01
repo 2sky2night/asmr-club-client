@@ -8,7 +8,7 @@ A lightweight local audio player built with Flutter, focused on a clean and dist
 
 | Home (Playlist) | Immersive Player | Settings | Audio Import |
 | --- | --- | --- | --- |
-| ![Home](docs/screenshots/首页.jpg) | ![Player](docs/screenshots/播放器.jpg) | ![Settings](docs/screenshots/设置.jpg) | ![Scan](docs/screenshots/扫描.jpg) |
+| <img src="docs/screenshots/首页.jpg" width="180" alt="Home"> | <img src="docs/screenshots/播放器.jpg" width="180" alt="Player"> | <img src="docs/screenshots/设置.jpg" width="180" alt="Settings"> | <img src="docs/screenshots/扫描.jpg" width="180" alt="Scan"> |
 
 ## ✨ Features
 
