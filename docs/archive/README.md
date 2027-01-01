@@ -4,4 +4,4 @@
 
 - `plans/`：早期使用 Lingma 编写的开发计划与重构方案，内容可能已与当前代码不一致。
 
-当前有效的开发规范与发布流程以仓库根目录的 `README.md`、`AGENTS.md` 和实际代码为准。
+当前有效的用户说明见仓库根目录的 `README.md` / `README.en.md`，开发规范与发布流程见 `docs/DEVELOPMENT.md` / `docs/DEVELOPMENT.en.md`、`AGENTS.md` 和实际代码。

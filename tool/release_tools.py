@@ -12,6 +12,13 @@ VERSION_LINE_RE = re.compile(
 README_VERSION_RE = re.compile(
     r"(\*\*当前版本：\*\* `)(\d+\.\d+\.\d+\+\d+)(`（v)(\d+\.\d+\.\d+)(）)"
 )
+README_EN_VERSION_RE = re.compile(
+    r"(\*\*Current version:\*\* `)(\d+\.\d+\.\d+\+\d+)(` \(v)(\d+\.\d+\.\d+)(\))"
+)
+README_VERSION_TARGETS = (
+    ("README.md", README_VERSION_RE),
+    ("README.en.md", README_EN_VERSION_RE),
+)
 TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 CHANGELOG_HEADING_RE = re.compile(r"^## \[([^\]]+)\] - \d{4}-\d{2}-\d{2}\s*$")
@@ -57,23 +64,24 @@ def update_version_files(root: Path, version: tuple[int, int, int, int]) -> str:
     )
     write_text(pubspec_path, updated_pubspec)
 
-    readme_path = root / "README.md"
-    readme = read_text(readme_path)
-    match = README_VERSION_RE.search(readme)
-    if match is None:
-        raise ReleaseError("README.md 中未找到当前版本声明")
-    updated_readme = README_VERSION_RE.sub(
-        lambda item: "{}{}{}{}{}".format(
-            item.group(1),
-            version_text,
-            item.group(3),
-            semantic_text,
-            item.group(5),
-        ),
-        readme,
-        count=1,
-    )
-    write_text(readme_path, updated_readme)
+    for filename, pattern in README_VERSION_TARGETS:
+        readme_path = root / filename
+        readme = read_text(readme_path)
+        match = pattern.search(readme)
+        if match is None:
+            raise ReleaseError(f"{filename} 中未找到当前版本声明")
+        updated_readme = pattern.sub(
+            lambda item: "{}{}{}{}{}".format(
+                item.group(1),
+                version_text,
+                item.group(3),
+                semantic_text,
+                item.group(5),
+            ),
+            readme,
+            count=1,
+        )
+        write_text(readme_path, updated_readme)
     return version_text
 
 
@@ -136,12 +144,13 @@ def verify_release(root: Path, tag: str) -> str:
     if tag != f"v{semantic_text}":
         raise ReleaseError(f"标签 {tag} 与 pubspec.yaml 版本 {version_text} 不一致")
 
-    readme = read_text(root / "README.md")
-    readme_match = README_VERSION_RE.search(readme)
-    if readme_match is None:
-        raise ReleaseError("README.md 中未找到当前版本声明")
-    if readme_match.group(2) != version_text or readme_match.group(4) != semantic_text:
-        raise ReleaseError("README.md 中的当前版本与 pubspec.yaml 不一致")
+    for filename, pattern in README_VERSION_TARGETS:
+        readme = read_text(root / filename)
+        readme_match = pattern.search(readme)
+        if readme_match is None:
+            raise ReleaseError(f"{filename} 中未找到当前版本声明")
+        if readme_match.group(2) != version_text or readme_match.group(4) != semantic_text:
+            raise ReleaseError(f"{filename} 中的当前版本与 pubspec.yaml 不一致")
 
     changelog = read_text(root / "CHANGELOG.md")
     headings = [
@@ -163,11 +172,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--root", type=Path, default=default_root())
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    bump_parser = subparsers.add_parser("bump", help="递增版本并同步 README")
+    bump_parser = subparsers.add_parser("bump", help="递增版本并同步 README/README.en")
     bump_parser.add_argument("level", choices=("major", "minor", "patch"))
     bump_parser.add_argument("--allow-major-zero", action="store_true")
 
-    set_parser = subparsers.add_parser("set-version", help="设置明确的目标版本并同步 README")
+    set_parser = subparsers.add_parser("set-version", help="设置明确的目标版本并同步 README/README.en")
     set_parser.add_argument("version")
 
     verify_parser = subparsers.add_parser("verify", help="校验版本、README、更新日志和标签")
