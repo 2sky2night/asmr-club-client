@@ -30,7 +30,7 @@
 - **文件处理**: file_picker, permission_handler, path_provider
 - **网络图片**: cached_network_image, flutter_cache_manager
 - **智能搜索**: flutter_typeahead
-- **原生交互**: MethodChannel & EventChannel (用于 Android 端路径解析、SAF 权限适配及实时扫描进度推送)
+- **原生交互**: MethodChannel & EventChannel (用于 Android 端路径解析、SAF 与“所有文件访问权限”适配及实时扫描进度推送)
 - **其他工具**: url_launcher, flutter_markdown, package_info_plus, text_scroll
 
 ## 🚀 快速开始
@@ -70,6 +70,7 @@ lib/
 ├── pages/                 # 页面组件
 │   ├── home_page.dart     # 首页（播放列表+迷你播放器+搜索功能）
 │   ├── scan_page.dart     # 媒体扫描页（三阶段状态：配置/实时列表/结果汇总）
+│   ├── directory_picker_page.dart # 应用内目录浏览器（Android 11+ 访问受限目录）
 │   ├── settings_page.dart # 设置页
 │   ├── about_page.dart    # 关于页（动态版本显示）
 │   └── cache_management_page.dart # 缓存管理页（搜索历史清理）
@@ -84,7 +85,7 @@ lib/
 ## 🔒 隐私与安全
 
 本项目高度重视用户隐私：
-1. **最小权限原则**：仅访问用户明确选择的文件夹及其子目录。
+1. **最小权限原则**：仅访问用户明确选择的文件夹及其子目录。Android 11 及以上访问 `Android/data` 下的 B 站缓存时，需要用户在系统设置中开启“所有文件访问权限”；应用仍只扫描用户在应用内选择的目录。
 2. **路径校验**：通过原生层校验真实路径，防止模拟器环境下的路径欺骗导致的越权访问。
 3. **本地化处理**：所有元数据解析和播放均在本地完成，不会自动上传任何用户数据。
 4. **主动诊断日志**：设置页的“诊断日志”只保存运行日志到应用私有目录；只有用户主动导出或确认上传时，诊断包才会离开本机。日志写入前会脱敏路径、音频标题、作者、搜索词和 URL。

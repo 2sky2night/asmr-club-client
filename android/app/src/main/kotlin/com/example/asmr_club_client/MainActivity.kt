@@ -1,9 +1,12 @@
 package com.example.asmr_club_client
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.storage.StorageManager
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -46,6 +49,17 @@ class MainActivity : AudioServiceActivity() {
                 "selectDirectory" -> {
                     resultCallback = result
                     openDirectoryPicker()
+                }
+                "getStorageAccessInfo" -> {
+                    result.success(getStorageAccessInfo())
+                }
+                "listDirectoriesNative" -> {
+                    listDirectoriesNative(call.argument<String>("path"), result)
+                }
+                "clearSavedDirectory" -> {
+                    savedDirUri = null
+                    docFileCache.clear()
+                    result.success(null)
                 }
                 "listFilesNative" -> {
                     val path = call.argument<String>("path")
@@ -127,6 +141,7 @@ class MainActivity : AudioServiceActivity() {
             data = mapOf(
                 "rootHash" to logger.pathHash(rootPath),
                 "hasSavedDirUri" to (savedDirUri != null),
+                "hasAllFilesAccess" to hasAllFilesAccess(),
                 "depthLimit" to 8
             )
         )
@@ -209,40 +224,17 @@ class MainActivity : AudioServiceActivity() {
             )
         }
 
-        // 2. 利用 SAF 引用直接读取 entry.json（极速）
+        var entryContent: String? = null
+        var entrySource = "saf"
+
+        // 2. 优先使用 SAF 引用读取 entry.json（极速）
         if (docForThisDir != null) {
             val entryDoc = docForThisDir.findFile("entry.json")
             if (entryDoc != null && entryDoc.canRead()) {
                 try {
                     val inputStream = contentResolver.openInputStream(entryDoc.uri)
-                    val content = inputStream?.bufferedReader()?.use { it.readText() }
+                    entryContent = inputStream?.bufferedReader()?.use { it.readText() }
                     inputStream?.close()
-                    
-                    if (content != null && content.isNotEmpty()) {
-                        val json = JSONObject(content)
-                        val title = json.optString("title")
-                        if (title.isNotEmpty()) {
-                            metaCache[dir.absolutePath] = mapOf(
-                                "title" to title,
-                                "owner_name" to json.optString("owner_name"),
-                                "cover" to json.optString("cover")
-                            )
-                            logger.debug(
-                                "native.scan.entry_json.parsed",
-                                data = mapOf(
-                                    "dirHash" to dirHash,
-                                    "hasTitle" to true,
-                                    "hasOwner" to json.optString("owner_name").isNotEmpty(),
-                                    "hasCover" to json.optString("cover").isNotEmpty()
-                                )
-                            )
-                        } else {
-                            logger.warning(
-                                "native.scan.entry_json.empty_title",
-                                data = mapOf("dirHash" to dirHash)
-                            )
-                        }
-                    }
                 } catch (e: Exception) {
                     logger.warning(
                         "native.scan.entry_json.failed",
@@ -254,6 +246,59 @@ class MainActivity : AudioServiceActivity() {
             } else if (entryDoc != null) {
                 logger.warning(
                     "native.scan.entry_json.unreadable",
+                    data = mapOf("dirHash" to dirHash)
+                )
+            }
+        }
+
+        if (entryContent.isNullOrEmpty()) {
+            val entryFile = File(dir, "entry.json")
+            if (entryFile.exists() && entryFile.canRead()) {
+                try {
+                    entryContent = entryFile.readText()
+                    entrySource = "file"
+                } catch (e: Exception) {
+                    logger.warning(
+                        "native.scan.entry_json.file_failed",
+                        message = "entry.json 文件读取失败",
+                        error = e,
+                        data = mapOf("dirHash" to dirHash)
+                    )
+                }
+            }
+        }
+
+        if (!entryContent.isNullOrEmpty()) {
+            try {
+                val json = JSONObject(entryContent)
+                val title = json.optString("title")
+                if (title.isNotEmpty()) {
+                    metaCache[dir.absolutePath] = mapOf(
+                        "title" to title,
+                        "owner_name" to json.optString("owner_name"),
+                        "cover" to json.optString("cover")
+                    )
+                    logger.debug(
+                        "native.scan.entry_json.parsed",
+                        data = mapOf(
+                            "dirHash" to dirHash,
+                            "source" to entrySource,
+                            "hasTitle" to true,
+                            "hasOwner" to json.optString("owner_name").isNotEmpty(),
+                            "hasCover" to json.optString("cover").isNotEmpty()
+                        )
+                    )
+                } else {
+                    logger.warning(
+                        "native.scan.entry_json.empty_title",
+                        data = mapOf("dirHash" to dirHash)
+                    )
+                }
+            } catch (e: Exception) {
+                logger.warning(
+                    "native.scan.entry_json.failed",
+                    message = "entry.json 读取或解析失败",
+                    error = e,
                     data = mapOf("dirHash" to dirHash)
                 )
             }
@@ -458,8 +503,204 @@ class MainActivity : AudioServiceActivity() {
                lowerPath.startsWith("/proc") ||
                lowerPath.startsWith("/sys") ||
                lowerPath.startsWith("/dev") ||
-               lowerPath.contains("/android/data") ||
-               lowerPath.contains("/android/obb")
+               lowerPath.contains("/android/obb/") ||
+               lowerPath.endsWith("/android/obb")
+    }
+
+    private fun hasAllFilesAccess(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+            Environment.isExternalStorageManager()
+    }
+
+    private fun getStorageAccessInfo(): Map<String, Any> {
+        val sdkInt = Build.VERSION.SDK_INT
+        val requiresAllFilesAccess = sdkInt >= Build.VERSION_CODES.R
+        val allFilesGranted = hasAllFilesAccess()
+        val roots = getStorageRoots()
+        DiagnosticLogger.info(
+            "native.storage_access.info",
+            data = mapOf(
+                "sdkInt" to sdkInt,
+                "requiresAllFilesAccess" to requiresAllFilesAccess,
+                "hasAllFilesAccess" to allFilesGranted,
+                "rootCount" to roots.size
+            )
+        )
+        return mapOf(
+            "sdkInt" to sdkInt,
+            "requiresAllFilesAccess" to requiresAllFilesAccess,
+            "hasAllFilesAccess" to allFilesGranted,
+            "roots" to roots
+        )
+    }
+
+    private fun getStorageRoots(): List<Map<String, String>> {
+        val roots = mutableListOf<Map<String, String>>()
+        val seenPaths = mutableSetOf<String>()
+
+        fun addRoot(path: String?, label: String) {
+            if (path.isNullOrEmpty()) return
+            val canonicalPath = try {
+                File(path).canonicalPath
+            } catch (e: Exception) {
+                path
+            }
+            if (seenPaths.add(canonicalPath)) {
+                roots.add(mapOf("path" to canonicalPath, "label" to label))
+            }
+        }
+
+        addRoot(Environment.getExternalStorageDirectory().absolutePath, "内部存储")
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val storageManager = getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+            storageManager?.storageVolumes?.forEachIndexed { index, volume ->
+                val description = try {
+                    volume.getDescription(this)
+                } catch (e: Exception) {
+                    null
+                }
+                val label = if (volume.isPrimary) {
+                    "内部存储"
+                } else if (!description.isNullOrBlank()) {
+                    description
+                } else {
+                    "存储卡 ${index + 1}"
+                }
+                addRoot(volume.directory?.absolutePath, label)
+            }
+        }
+
+        return roots
+    }
+
+    private fun getStorageRootPaths(): List<String> {
+        return getStorageRoots().mapNotNull { it["path"] }
+    }
+
+    private fun isPathWithinRoots(file: File, rootPaths: List<String>): Boolean {
+        val canonicalPath = try {
+            file.canonicalPath
+        } catch (e: Exception) {
+            return false
+        }
+        return rootPaths.any { rootPath ->
+            canonicalPath == rootPath || canonicalPath.startsWith("$rootPath/")
+        }
+    }
+
+    private fun listDirectoriesNative(path: String?, result: MethodChannel.Result) {
+        val logger = DiagnosticLogger
+        if (path.isNullOrEmpty()) {
+            result.error("INVALID_PATH", "目录路径为空", null)
+            return
+        }
+
+        Thread {
+            try {
+                val directory = File(path)
+                val canonicalPath = try {
+                    directory.canonicalPath
+                } catch (e: Exception) {
+                    path
+                }
+                val lowerCanonicalPath = canonicalPath.lowercase()
+                val isRestrictedPath =
+                    lowerCanonicalPath.contains("/android/data/") ||
+                        lowerCanonicalPath.endsWith("/android/data") ||
+                        lowerCanonicalPath.contains("/android/obb/") ||
+                        lowerCanonicalPath.endsWith("/android/obb")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                    !Environment.isExternalStorageManager() &&
+                    isRestrictedPath
+                ) {
+                    logger.warning(
+                        "native.directory_browser.access_denied",
+                        data = mapOf("dirHash" to logger.pathHash(path))
+                    )
+                    runOnUiThread {
+                        result.error(
+                            "ACCESS_DENIED",
+                            "无法读取该目录，请确认已开启所有文件访问权限",
+                            null
+                        )
+                    }
+                    return@Thread
+                }
+
+                val rootPaths = getStorageRootPaths()
+                if (!directory.exists() || !directory.isDirectory) {
+                    runOnUiThread {
+                        result.error("NOT_DIRECTORY", "目录不存在或不是文件夹", null)
+                    }
+                    return@Thread
+                }
+                if (!isPathWithinRoots(directory, rootPaths)) {
+                    logger.warning(
+                        "native.directory_browser.out_of_bounds",
+                        data = mapOf("dirHash" to logger.pathHash(path))
+                    )
+                    runOnUiThread {
+                        result.error("OUT_OF_BOUNDS", "目录不在可访问的存储范围内", null)
+                    }
+                    return@Thread
+                }
+
+                val files = directory.listFiles()
+                if (files == null) {
+                    logger.warning(
+                        "native.directory_browser.list_failed",
+                        data = mapOf("dirHash" to logger.pathHash(path))
+                    )
+                    runOnUiThread {
+                        result.error(
+                            "ACCESS_DENIED",
+                            "无法读取该目录，请确认已开启所有文件访问权限",
+                            null
+                        )
+                    }
+                    return@Thread
+                }
+
+                val directories = files
+                    .filter { it.isDirectory && isPathWithinRoots(it, rootPaths) }
+                    .sortedBy { it.name.lowercase() }
+                    .map { mapOf("name" to it.name, "path" to it.absolutePath) }
+
+                logger.debug(
+                    "native.directory_browser.listed",
+                    data = mapOf(
+                        "dirHash" to logger.pathHash(path),
+                        "count" to directories.size
+                    )
+                )
+                runOnUiThread {
+                    result.success(directories)
+                }
+            } catch (e: SecurityException) {
+                logger.warning(
+                    "native.directory_browser.security_denied",
+                    error = e,
+                    data = mapOf("dirHash" to logger.pathHash(path))
+                )
+                runOnUiThread {
+                    result.error(
+                        "ACCESS_DENIED",
+                        "无法读取该目录，请确认已开启所有文件访问权限",
+                        null
+                    )
+                }
+            } catch (e: Exception) {
+                logger.warning(
+                    "native.directory_browser.failed",
+                    error = e,
+                    data = mapOf("dirHash" to logger.pathHash(path))
+                )
+                runOnUiThread {
+                    result.error("LIST_FAILED", e.message ?: "读取目录失败", null)
+                }
+            }
+        }.start()
     }
 
     private fun listFilesNative(path: String?): List<Map<String, Any>> {
