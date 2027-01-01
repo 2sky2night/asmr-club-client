@@ -107,10 +107,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          RELEASE_ARGS=()
+          case "$GITHUB_REF_NAME" in
+            v*-beta.*) RELEASE_ARGS+=(--prerelease) ;;
+          esac
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             IS_DRAFT=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)
             if [ "$IS_DRAFT" != "true" ]; then
-              echo "该标签的正式 Release 已存在，已停止覆盖"
+              echo "该标签的 Release 已存在且已公开，已停止覆盖"
               exit 1
             fi
             gh release delete "$GITHUB_REF_NAME" --yes
@@ -120,6 +124,7 @@ jobs:
             "$RUNNER_TEMP/asmr-club-client-${GITHUB_REF_NAME}.apk.sha256" \
             --title "ASMR Club Client $GITHUB_REF_NAME" \
             --notes-file "$RUNNER_TEMP/release-notes.md" \
+            "${RELEASE_ARGS[@]}" \
             --draft \
             --verify-tag
 
