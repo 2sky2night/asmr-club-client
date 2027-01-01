@@ -6,7 +6,6 @@ import 'package:flutter_spinkit/flutter_spinkit.dart';
 import '../services/media_scanner.dart';
 import '../models/music.dart';
 import '../services/diagnostics/diagnostic_logger.dart';
-import 'directory_picker_page.dart';
 
 enum ScanStatus { idle, scanning, completed }
 
@@ -51,71 +50,40 @@ class _ScanPageState extends State<ScanPage> {
 
       final Map<String, dynamic>? storageInfo = await platform
           .invokeMapMethod<String, dynamic>('getStorageAccessInfo');
-      final bool requiresAllFilesAccess =
-          storageInfo?['requiresAllFilesAccess'] == true;
+      final int sdkInt = (storageInfo?['sdkInt'] as num?)?.toInt() ?? 0;
+      final bool usesSaf = storageInfo?['usesSaf'] == true;
       logger.info(
         'scan.page.directory_picker.mode',
         data: <String, Object?>{
-          'requiresAllFilesAccess': requiresAllFilesAccess,
-          'hasAllFilesAccess': storageInfo?['hasAllFilesAccess'] == true,
+          'sdkInt': sdkInt,
+          'usesSaf': usesSaf,
+          'accessMode': storageInfo?['accessMode'],
         },
       );
 
-      if (requiresAllFilesAccess) {
-        var status = await Permission.manageExternalStorage.status;
+      if (!usesSaf && sdkInt < 30) {
+        var status = await Permission.storage.status;
         if (!status.isGranted) {
-          logger.info('scan.page.all_files_access.request');
-          status = await Permission.manageExternalStorage.request();
-        }
-        if (!status.isGranted) {
-          logger.warning(
-            'scan.page.all_files_access.denied',
-            data: <String, Object?>{'permissionStatus': status.toString()},
-          );
-          if (mounted) {
-            await _showAllFilesAccessDialog();
+          status = await Permission.storage.request();
+          if (!status.isGranted) {
+            logger.warning(
+              'scan.page.permission.denied',
+              data: <String, Object?>{'permissionStatus': status.toString()},
+            );
+            if (mounted) {
+              ScaffoldMessenger.of(
+                context,
+              ).showSnackBar(const SnackBar(content: Text('需要存储权限才能扫描文件')));
+            }
+            return;
           }
-          return;
-        }
-        logger.info('scan.page.all_files_access.granted');
-        if (!mounted) return;
-
-        final roots = _parseStorageRoots(storageInfo?['roots']);
-        if (roots.isEmpty) {
-          logger.warning('scan.page.directory_picker.no_roots');
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('没有可访问的存储目录')));
-          return;
-        }
-        logger.info('scan.page.directory_picker.browser.open');
-        final String? path = await Navigator.of(context).push<String>(
-          MaterialPageRoute<String>(
-            builder: (_) => DirectoryPickerPage(roots: roots),
-          ),
-        );
-        await _applySelectedDirectory(path, logger, clearSavedDirectory: true);
-        return;
-      }
-
-      var status = await Permission.storage.status;
-      if (!status.isGranted) {
-        status = await Permission.storage.request();
-        if (!status.isGranted) {
-          logger.warning(
-            'scan.page.permission.denied',
-            data: <String, Object?>{'permissionStatus': status.toString()},
-          );
-          if (mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(const SnackBar(content: Text('需要存储权限才能扫描文件')));
-          }
-          return;
         }
       }
 
-      logger.info('scan.page.directory_picker.start');
+      logger.info(
+        'scan.page.directory_picker.start',
+        data: <String, Object?>{'mode': usesSaf ? 'saf' : 'legacy_file'},
+      );
       final String? path = await platform.invokeMethod('selectDirectory');
       await _applySelectedDirectory(path, logger);
     } on PlatformException catch (error, stackTrace) {
@@ -134,24 +102,16 @@ class _ScanPageState extends State<ScanPage> {
 
   Future<void> _applySelectedDirectory(
     String? path,
-    DiagnosticLogger logger, {
-    bool clearSavedDirectory = false,
-  }) async {
+    DiagnosticLogger logger,
+  ) async {
     if (path != null && path.isNotEmpty) {
       logger.info(
         'scan.page.directory_picker.selected',
-        data: <String, Object?>{'rootHash': logger.pathHash(path)},
+        data: <String, Object?>{
+          'rootHash': logger.pathHash(path),
+          'accessMode': path.startsWith('content://') ? 'saf' : 'file',
+        },
       );
-      if (clearSavedDirectory) {
-        try {
-          await platform.invokeMethod('clearSavedDirectory');
-        } on PlatformException catch (error) {
-          logger.warning(
-            'scan.page.directory_picker.clear_saf_failed',
-            error: error,
-          );
-        }
-      }
       if (!mounted) return;
       setState(() {
         _selectedDirectory = path;
@@ -161,52 +121,15 @@ class _ScanPageState extends State<ScanPage> {
     }
   }
 
-  List<DirectoryRoot> _parseStorageRoots(Object? rawRoots) {
-    final roots = <DirectoryRoot>[];
-    if (rawRoots is List) {
-      for (final item in rawRoots) {
-        if (item is Map) {
-          final path = item['path'];
-          final label = item['label'];
-          if (path is String && path.isNotEmpty) {
-            roots.add(
-              DirectoryRoot(
-                path: path,
-                label: label is String && label.isNotEmpty ? label : '存储目录',
-              ),
-            );
-          }
-        }
-      }
+  String _directoryLabel(String? path) {
+    if (path == null || path.isEmpty) return '点击选择目录';
+    if (!path.startsWith('content://')) return path;
+    final decoded = Uri.decodeComponent(path);
+    if (decoded.contains('Android/data/tv.danmaku.bili/download')) {
+      return 'Android/data/tv.danmaku.bili/download（已授权）';
     }
-    return roots;
-  }
-
-  Future<void> _showAllFilesAccessDialog() async {
-    final goToSettings = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('需要所有文件访问权限'),
-        content: const Text(
-          'Android 11 及以上系统限制了系统文件选择器访问 Android/data 等目录。请开启“所有文件访问权限”后返回应用重新选择目录。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('去设置'),
-          ),
-        ],
-      ),
-    );
-    if (goToSettings != true || !mounted) return;
-    final status = await Permission.manageExternalStorage.request();
-    if (status.isGranted && mounted) {
-      await _selectDirectory();
-    }
+    if (decoded.contains('Android/data')) return 'Android/data（已授权）';
+    return '系统授权目录';
   }
 
   Future<void> _startScan() async {
@@ -329,7 +252,7 @@ class _ScanPageState extends State<ScanPage> {
               children: [
                 Expanded(
                   child: Text(
-                    _selectedDirectory ?? '点击选择目录',
+                    _directoryLabel(_selectedDirectory),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),

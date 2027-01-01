@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.storage.StorageManager
+import android.provider.DocumentsContract
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -39,6 +40,7 @@ class MainActivity : AudioServiceActivity() {
         super.onCreate(savedInstanceState)
         DiagnosticLogger.initialize(applicationContext)
         installCrashLogger()
+        restorePersistedDirectoryUri()
         DiagnosticLogger.info("native.activity.created")
     }
 
@@ -136,10 +138,12 @@ class MainActivity : AudioServiceActivity() {
         val resultList = mutableListOf<Map<String, Any>>()
         val processedPaths = mutableSetOf<String>()
         docFileCache.clear() // 每次扫描前清空缓存
+        val rootKind = if (rootPath.startsWith("content://")) "saf" else "file"
         logger.info(
             "native.scan.start",
             data = mapOf(
                 "rootHash" to logger.pathHash(rootPath),
+                "rootKind" to rootKind,
                 "hasSavedDirUri" to (savedDirUri != null),
                 "hasAllFilesAccess" to hasAllFilesAccess(),
                 "depthLimit" to 8
@@ -147,18 +151,49 @@ class MainActivity : AudioServiceActivity() {
         )
         
         try {
-            val rootFile = File(rootPath)
-            if (rootFile.exists() && rootFile.isDirectory) {
-                scanDirectoryRecursive(rootFile, rootPath, resultList, processedPaths, 0)
-            } else {
-                logger.warning(
-                    "native.scan.root_unavailable",
-                    data = mapOf(
-                        "rootHash" to logger.pathHash(rootPath),
-                        "exists" to rootFile.exists(),
-                        "isDirectory" to rootFile.isDirectory
+            if (rootKind == "saf") {
+                val treeUri = Uri.parse(rootPath)
+                if (!DocumentsContract.isTreeUri(treeUri)) {
+                    logger.warning(
+                        "native.scan.saf_invalid_tree_uri",
+                        data = mapOf("rootHash" to logger.pathHash(rootPath))
                     )
-                )
+                } else {
+                    val rootDoc = DocumentFile.fromTreeUri(this, treeUri)
+                    if (rootDoc == null || !rootDoc.exists() || !rootDoc.isDirectory) {
+                        logger.warning(
+                            "native.scan.saf_root_unavailable",
+                            data = mapOf(
+                                "rootHash" to logger.pathHash(rootPath),
+                                "exists" to (rootDoc?.exists() == true),
+                                "isDirectory" to (rootDoc?.isDirectory == true)
+                            )
+                        )
+                    } else {
+                        scanDocumentDirectory(
+                            rootDoc,
+                            resultList,
+                            processedPaths,
+                            0,
+                            emptyList(),
+                            emptyList()
+                        )
+                    }
+                }
+            } else {
+                val rootFile = File(rootPath)
+                if (rootFile.exists() && rootFile.isDirectory) {
+                    scanDirectoryRecursive(rootFile, rootPath, resultList, processedPaths, 0)
+                } else {
+                    logger.warning(
+                        "native.scan.root_unavailable",
+                        data = mapOf(
+                            "rootHash" to logger.pathHash(rootPath),
+                            "exists" to rootFile.exists(),
+                            "isDirectory" to rootFile.isDirectory
+                        )
+                    )
+                }
             }
         } catch (e: Exception) {
             logger.error(
@@ -177,6 +212,188 @@ class MainActivity : AudioServiceActivity() {
             )
         )
         return resultList
+    }
+
+    private fun scanDocumentDirectory(
+        dir: DocumentFile,
+        resultList: MutableList<Map<String, Any>>,
+        processedPaths: MutableSet<String>,
+        depth: Int,
+        ancestorMetas: List<Map<String, Any>>,
+        parentNames: List<String>
+    ) {
+        val logger = DiagnosticLogger
+        if (depth > 8) {
+            logger.warning(
+                "native.scan.depth_limit",
+                data = mapOf(
+                    "dirHash" to logger.pathHash(dir.uri.toString()),
+                    "depth" to depth
+                )
+            )
+            return
+        }
+
+        val children = try {
+            dir.listFiles()
+        } catch (e: Exception) {
+            logger.warning(
+                "native.scan.saf_directory_list_failed",
+                error = e,
+                data = mapOf(
+                    "dirHash" to logger.pathHash(dir.uri.toString()),
+                    "depth" to depth
+                )
+            )
+            return
+        }
+
+        val currentMeta = readSafEntryMetadata(children)
+        val metaChain = (listOfNotNull(currentMeta) + ancestorMetas).take(3)
+        val hasAudioM4s = children.any {
+            it.isFile && it.name?.equals("audio.m4s", ignoreCase = true) == true
+        }
+
+        for (child in children) {
+            val name = child.name ?: continue
+            if (child.isDirectory) {
+                if (isSafSystemDirectory(name, parentNames)) {
+                    logger.debug(
+                        "native.scan.system_directory_skipped",
+                        data = mapOf(
+                            "dirHash" to logger.pathHash(child.uri.toString()),
+                            "depth" to depth
+                        )
+                    )
+                    continue
+                }
+                scanDocumentDirectory(
+                    child,
+                    resultList,
+                    processedPaths,
+                    depth + 1,
+                    metaChain,
+                    (parentNames + name).takeLast(2)
+                )
+            } else {
+                val lowerName = name.lowercase()
+                if (lowerName == "audio.m4s" || lowerName.endsWith(".mp3")) {
+                    if (lowerName.endsWith(".mp3") && hasAudioM4s) {
+                        logger.debug(
+                            "native.scan.audio.skipped",
+                            data = mapOf(
+                                "mediaHash" to logger.pathHash(child.uri.toString()),
+                                "reason" to "prefer_audio_m4s"
+                            )
+                        )
+                        continue
+                    }
+                    addSafAudioResult(
+                        child,
+                        name,
+                        metaChain,
+                        resultList,
+                        processedPaths
+                    )
+                }
+            }
+        }
+    }
+
+    private fun readSafEntryMetadata(children: Array<DocumentFile>): Map<String, Any>? {
+        val logger = DiagnosticLogger
+        val entryDoc = children.firstOrNull {
+            it.isFile && it.name?.equals("entry.json", ignoreCase = true) == true
+        } ?: return null
+
+        return try {
+            val content = contentResolver.openInputStream(entryDoc.uri)
+                ?.bufferedReader()
+                ?.use { it.readText() }
+                ?: return null
+            val json = JSONObject(content)
+            val title = json.optString("title")
+            if (title.isEmpty()) {
+                logger.warning(
+                    "native.scan.saf_entry_json.empty_title",
+                    data = mapOf("dirHash" to logger.pathHash(entryDoc.uri.toString()))
+                )
+                null
+            } else {
+                mapOf(
+                    "title" to title,
+                    "owner_name" to json.optString("owner_name"),
+                    "cover" to json.optString("cover")
+                )
+            }
+        } catch (e: Exception) {
+            logger.warning(
+                "native.scan.saf_entry_json.failed",
+                message = "SAF entry.json 读取或解析失败",
+                error = e,
+                data = mapOf("dirHash" to logger.pathHash(entryDoc.uri.toString()))
+            )
+            null
+        }
+    }
+
+    private fun addSafAudioResult(
+        audioDoc: DocumentFile,
+        audioName: String,
+        metaChain: List<Map<String, Any>>,
+        resultList: MutableList<Map<String, Any>>,
+        processedPaths: MutableSet<String>
+    ) {
+        val logger = DiagnosticLogger
+        val audioUri = audioDoc.uri.toString()
+        if (!processedPaths.add(audioUri)) {
+            logger.debug(
+                "native.scan.audio.duplicate",
+                data = mapOf("mediaHash" to logger.pathHash(audioUri))
+            )
+            return
+        }
+
+        val meta = metaChain.firstOrNull()
+        val fallbackTitle = audioName.substringBeforeLast('.', audioName)
+        val title = (meta?.get("title") as? String)?.takeIf { it.isNotBlank() }
+            ?: fallbackTitle
+        val author = (meta?.get("owner_name") as? String)?.takeIf { it.isNotBlank() }
+            ?: "本地音乐"
+        val musicMap = mutableMapOf<String, Any>(
+            "path" to audioUri,
+            "title" to title,
+            "author" to author
+        )
+        val cover = meta?.get("cover") as? String
+        if (!cover.isNullOrBlank()) {
+            musicMap["cover"] = cover
+        }
+        resultList.add(musicMap)
+        logger.debug(
+            "native.scan.saf_audio.selected",
+            data = mapOf(
+                "mediaHash" to logger.pathHash(audioUri),
+                "audioType" to if (audioName.equals("audio.m4s", ignoreCase = true)) {
+                    "audio.m4s"
+                } else {
+                    "mp3"
+                },
+                "hasMeta" to (meta != null),
+                "hasTitle" to (meta?.get("title") != null),
+                "hasAuthor" to (meta?.get("owner_name") != null),
+                "hasCover" to (cover != null)
+            )
+        )
+        runOnUiThread {
+            scanEventSink?.success(musicMap)
+        }
+    }
+
+    private fun isSafSystemDirectory(name: String, parentNames: List<String>): Boolean {
+        val parentIsAndroid = parentNames.lastOrNull()
+            ?.equals("Android", ignoreCase = true) == true
+        return parentIsAndroid && name.equals("obb", ignoreCase = true)
     }
 
     private fun scanDirectoryRecursive(
@@ -514,21 +731,26 @@ class MainActivity : AudioServiceActivity() {
 
     private fun getStorageAccessInfo(): Map<String, Any> {
         val sdkInt = Build.VERSION.SDK_INT
-        val requiresAllFilesAccess = sdkInt >= Build.VERSION_CODES.R
+        val usesSaf = sdkInt >= Build.VERSION_CODES.R
+        val accessMode = if (usesSaf) "saf" else "legacy_file"
         val allFilesGranted = hasAllFilesAccess()
         val roots = getStorageRoots()
         DiagnosticLogger.info(
             "native.storage_access.info",
             data = mapOf(
                 "sdkInt" to sdkInt,
-                "requiresAllFilesAccess" to requiresAllFilesAccess,
+                "usesSaf" to usesSaf,
+                "accessMode" to accessMode,
+                "requiresAllFilesAccess" to false,
                 "hasAllFilesAccess" to allFilesGranted,
                 "rootCount" to roots.size
             )
         )
         return mapOf(
             "sdkInt" to sdkInt,
-            "requiresAllFilesAccess" to requiresAllFilesAccess,
+            "usesSaf" to usesSaf,
+            "accessMode" to accessMode,
+            "requiresAllFilesAccess" to false,
             "hasAllFilesAccess" to allFilesGranted,
             "roots" to roots
         )
@@ -795,6 +1017,18 @@ class MainActivity : AudioServiceActivity() {
                 "hasSavedDirUri" to (savedDirUri != null)
             )
         )
+        if (path.startsWith("content://")) {
+            val contentUri = Uri.parse(path)
+            logger.info(
+                "native.playable_uri.direct_content",
+                data = mapOf(
+                    "mediaHash" to mediaHash,
+                    "scheme" to contentUri.scheme,
+                    "hasPersistedRead" to hasPersistedTreePermission(contentUri)
+                )
+            )
+            return path
+        }
         if (savedDirUri != null) {
             try {
                 val rootPath = resolveRealPath(savedDirUri!!)
@@ -880,20 +1114,40 @@ class MainActivity : AudioServiceActivity() {
     private fun openDirectoryPicker() {
         DiagnosticLogger.info("native.directory_picker.open")
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        intent.addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            intent.putExtra(
+                DocumentsContract.EXTRA_INITIAL_URI,
+                Uri.parse(
+                    "content://com.android.externalstorage.documents/document/primary%3AAndroid%2Fdata"
+                )
+            )
+        }
         startActivityForResult(intent, PICK_DIR_REQUEST_CODE)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == PICK_DIR_REQUEST_CODE && resultCode == RESULT_OK && data != null) {
-            val uri: Uri? = data.data
+        if (requestCode != PICK_DIR_REQUEST_CODE) return
+        val uri = data?.data
+        if (resultCode == RESULT_OK && uri != null) {
             savedDirUri = uri
+            val persistedFlags = (data.flags and
+                (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+                .let { flags ->
+                    if ((flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0) {
+                        flags
+                    } else {
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    }
+                }
             try {
-                contentResolver.takePersistableUriPermission(
-                    uri!!,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
+                contentResolver.takePersistableUriPermission(uri, persistedFlags)
                 DiagnosticLogger.info("native.directory_picker.permission_persisted")
             } catch (e: Exception) {
                 DiagnosticLogger.warning(
@@ -901,12 +1155,16 @@ class MainActivity : AudioServiceActivity() {
                     error = e
                 )
             }
-            val path = resolveRealPath(uri)
+            val useSaf = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+            val selectedValue = if (useSaf) uri.toString() else resolveRealPath(uri)
             DiagnosticLogger.info(
                 "native.directory_picker.selected",
-                data = mapOf("resolved" to (path != null))
+                data = mapOf(
+                    "accessMode" to if (useSaf) "saf" else "legacy_file",
+                    "resolved" to (selectedValue != null)
+                )
             )
-            resultCallback?.success(path)
+            resultCallback?.success(selectedValue)
             resultCallback = null
         } else {
             DiagnosticLogger.info(
@@ -915,6 +1173,24 @@ class MainActivity : AudioServiceActivity() {
             )
             resultCallback?.success(null)
             resultCallback = null
+        }
+    }
+
+    private fun restorePersistedDirectoryUri() {
+        savedDirUri = contentResolver.persistedUriPermissions
+            .asSequence()
+            .filter { it.isReadPermission && it.uri.toString().contains("/tree/") }
+            .maxByOrNull { it.persistedTime }
+            ?.uri
+        if (savedDirUri != null) {
+            DiagnosticLogger.info("native.directory_picker.restored")
+        }
+    }
+
+    private fun hasPersistedTreePermission(uri: Uri): Boolean {
+        val value = uri.toString()
+        return contentResolver.persistedUriPermissions.any { permission ->
+            permission.isReadPermission && value.startsWith(permission.uri.toString())
         }
     }
 
