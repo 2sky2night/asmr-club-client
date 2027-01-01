@@ -4,6 +4,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
 import '../services/media_scanner.dart';
 import '../models/music.dart';
+import '../services/diagnostics/diagnostic_logger.dart';
 
 enum ScanStatus { idle, scanning, completed }
 
@@ -28,10 +29,16 @@ class _ScanPageState extends State<ScanPage> {
   int _failedCount = 0;
 
   Future<void> _selectDirectory() async {
+    final logger = DiagnosticLogger.instance;
+    logger.info('scan.page.permission.check');
     var status = await Permission.storage.status;
     if (!status.isGranted) {
       status = await Permission.storage.request();
       if (!status.isGranted) {
+        logger.warning(
+          'scan.page.permission.denied',
+          data: <String, Object?>{'permissionStatus': status.toString()},
+        );
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('需要存储权限才能扫描文件')),
@@ -42,16 +49,28 @@ class _ScanPageState extends State<ScanPage> {
     }
 
     try {
+      logger.info('scan.page.directory_picker.start');
       final String? path = await platform.invokeMethod('selectDirectory');
       if (path != null && path.isNotEmpty) {
+        logger.info(
+          'scan.page.directory_picker.selected',
+          data: <String, Object?>{'rootHash': logger.pathHash(path)},
+        );
         setState(() {
           _selectedDirectory = path;
         });
+      } else {
+        logger.info('scan.page.directory_picker.cancelled');
       }
-    } on PlatformException catch (e) {
+    } on PlatformException catch (error, stackTrace) {
+      logger.error(
+        'scan.page.directory_picker.failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('选择目录失败: ${e.message}')),
+          SnackBar(content: Text('选择目录失败: ${error.message}')),
         );
       }
     }
@@ -59,6 +78,7 @@ class _ScanPageState extends State<ScanPage> {
 
   Future<void> _startScan() async {
     if (_selectedDirectory == null) {
+      DiagnosticLogger.instance.warning('scan.page.start_without_directory');
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('请先选择扫描目录')),
       );
@@ -71,6 +91,11 @@ class _ScanPageState extends State<ScanPage> {
       _successCount = 0;
       _failedCount = 0;
     });
+    final logger = DiagnosticLogger.instance;
+    logger.info(
+      'scan.page.start',
+      data: <String, Object?>{'rootHash': logger.pathHash(_selectedDirectory)},
+    );
 
     // 监听实时进度
     final subscription = scanEventChannel.receiveBroadcastStream().listen((event) {
@@ -85,6 +110,12 @@ class _ScanPageState extends State<ScanPage> {
           _foundMusics.add(music);
         });
       }
+    }, onError: (Object error, StackTrace stackTrace) {
+      logger.error(
+        'scan.page.progress_stream.failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
     });
 
     try {
@@ -92,6 +123,14 @@ class _ScanPageState extends State<ScanPage> {
       final result = await _scanner.scanBilibiliCache(_selectedDirectory!);
       
       await subscription.cancel();
+      logger.info(
+        'scan.page.completed',
+        data: <String, Object?>{
+          'successCount': result['success'] ?? 0,
+          'failedCount': result['failed'] ?? 0,
+          'progressEventCount': _foundMusics.length,
+        },
+      );
 
       if (mounted) {
         setState(() {
@@ -100,14 +139,19 @@ class _ScanPageState extends State<ScanPage> {
           _status = ScanStatus.completed;
         });
       }
-    } catch (e) {
+    } catch (error, stackTrace) {
+      logger.error(
+        'scan.page.failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
       await subscription.cancel();
       if (mounted) {
         setState(() {
           _status = ScanStatus.idle;
         });
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('扫描出错: $e')),
+          SnackBar(content: Text('扫描出错: $error')),
         );
       }
     }

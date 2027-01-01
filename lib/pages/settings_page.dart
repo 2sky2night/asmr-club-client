@@ -100,6 +100,16 @@ class SettingsPage extends StatelessWidget {
               Navigator.pushNamed(context, '/about');
             },
           ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.bug_report_outlined),
+            title: const Text('诊断日志'),
+            subtitle: const Text('导出或上传日志用于问题排查'),
+            trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+            onTap: () {
+              Navigator.pushNamed(context, '/diagnostics');
+            },
+          ),
         ],
       ),
     );

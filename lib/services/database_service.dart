@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 import '../models/music.dart';
+import 'diagnostics/diagnostic_logger.dart';
 
 /// 数据库服务类，负责管理 SQLite 数据库的初始化和操作
 class DatabaseService {
@@ -19,51 +20,80 @@ class DatabaseService {
 
   /// 初始化数据库
   Future<Database> _initDatabase() async {
-    final dbPath = await getDatabasesPath();
-    final path = join(dbPath, 'asmr_club.db');
+    final logger = DiagnosticLogger.instance;
+    final watch = Stopwatch()..start();
+    try {
+      final dbPath = await getDatabasesPath();
+      final path = join(dbPath, 'asmr_club.db');
 
-    return await openDatabase(
-      path,
-      version: 2,
-      onCreate: (db, version) async {
-        // 创建音乐表
-        await db.execute(
-          '''
-          CREATE TABLE music (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            path TEXT NOT NULL UNIQUE,
-            cover_url TEXT,
-            author TEXT NOT NULL
-          )
-          ''',
-        );
-        // 创建搜索历史表
-        await db.execute(
-          '''
-          CREATE TABLE search_history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            keyword TEXT NOT NULL UNIQUE,
-            created_at INTEGER NOT NULL
-          )
-          ''',
-        );
-      },
-      onUpgrade: (db, oldVersion, newVersion) async {
-        if (oldVersion < 2) {
-          // 升级到版本 2，添加搜索历史表
+      final database = await openDatabase(
+        path,
+        version: 2,
+        onCreate: (db, version) async {
+          logger.info(
+            'database.create',
+            data: <String, Object?>{'version': version},
+          );
+          // 创建音乐表
           await db.execute(
             '''
-            CREATE TABLE IF NOT EXISTS search_history (
+            CREATE TABLE music (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              title TEXT NOT NULL,
+              path TEXT NOT NULL UNIQUE,
+              cover_url TEXT,
+              author TEXT NOT NULL
+            )
+            ''',
+          );
+          // 创建搜索历史表
+          await db.execute(
+            '''
+            CREATE TABLE search_history (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
               keyword TEXT NOT NULL UNIQUE,
               created_at INTEGER NOT NULL
             )
             ''',
           );
-        }
-      },
-    );
+        },
+        onUpgrade: (db, oldVersion, newVersion) async {
+          logger.info(
+            'database.upgrade',
+            data: <String, Object?>{
+              'oldVersion': oldVersion,
+              'newVersion': newVersion,
+            },
+          );
+          if (oldVersion < 2) {
+            // 升级到版本 2，添加搜索历史表
+            await db.execute(
+              '''
+              CREATE TABLE IF NOT EXISTS search_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                keyword TEXT NOT NULL UNIQUE,
+                created_at INTEGER NOT NULL
+              )
+              ''',
+            );
+          }
+        },
+      );
+      watch.stop();
+      logger.info(
+        'database.opened',
+        data: <String, Object?>{'durationMs': watch.elapsedMilliseconds},
+      );
+      return database;
+    } catch (error, stackTrace) {
+      logger.error(
+        'database.open.failed',
+        error: error,
+        stackTrace: stackTrace,
+        data: <String, Object?>{'durationMs': watch.elapsedMilliseconds},
+      );
+      rethrow;
+    }
   }
 
   /// 插入音乐（如果路径已存在则忽略）
@@ -78,6 +108,8 @@ class DatabaseService {
 
   /// 批量插入音乐（使用事务优化性能）
   Future<void> insertMusics(List<Music> musics) async {
+    final logger = DiagnosticLogger.instance;
+    final watch = Stopwatch()..start();
     final db = await database;
     // 使用 batch 进行批量操作，比逐条插入快得多
     final batch = db.batch();
@@ -89,7 +121,28 @@ class DatabaseService {
       );
     }
     // noResult: true 可以减少返回数据的开销
-    await batch.commit(noResult: true);
+    try {
+      await batch.commit(noResult: true);
+      watch.stop();
+      logger.info(
+        'database.insert_batch.completed',
+        data: <String, Object?>{
+          'count': musics.length,
+          'durationMs': watch.elapsedMilliseconds,
+        },
+      );
+    } catch (error, stackTrace) {
+      logger.error(
+        'database.insert_batch.failed',
+        error: error,
+        stackTrace: stackTrace,
+        data: <String, Object?>{
+          'count': musics.length,
+          'durationMs': watch.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    }
   }
 
   /// 获取所有音乐

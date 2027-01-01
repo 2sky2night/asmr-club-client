@@ -2,6 +2,7 @@ package com.example.asmr_club_client
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.os.Environment
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -10,9 +11,14 @@ import io.flutter.plugin.common.EventChannel
 import java.io.File
 import androidx.documentfile.provider.DocumentFile
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceActivity() {
+    companion object {
+        private val crashLoggerInstalled = AtomicBoolean(false)
+    }
+
     private val CHANNEL = "com.example.asmr_club_client/path_resolver"
     private val SCAN_EVENT_CHANNEL = "com.example.asmr_club_client/scan_progress"
     private val PICK_DIR_REQUEST_CODE = 1001
@@ -25,6 +31,13 @@ class MainActivity : AudioServiceActivity() {
     private val docFileCache = mutableMapOf<String, DocumentFile?>()
     // 【核心优化】缓存目录级别的元数据，避免重复读取 entry.json
     private val metaCache = mutableMapOf<String, Map<String, Any>>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        DiagnosticLogger.initialize(applicationContext)
+        installCrashLogger()
+        DiagnosticLogger.info("native.activity.created")
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -45,6 +58,16 @@ class MainActivity : AudioServiceActivity() {
                 "getPlayableUri" -> {
                     val path = call.argument<String>("path")
                     result.success(getPlayableUri(path))
+                }
+                "setDiagnosticSessionId" -> {
+                    val sessionId = call.argument<String>("sessionId")
+                    if (!sessionId.isNullOrEmpty()) {
+                        DiagnosticLogger.setSessionId(sessionId)
+                    }
+                    result.success(null)
+                }
+                "getDiagnosticDeviceInfo" -> {
+                    result.success(DiagnosticLogger.deviceInfo())
                 }
                 "scanBilibiliCacheNative" -> {
                     val path = call.argument<String>("path")
@@ -72,21 +95,72 @@ class MainActivity : AudioServiceActivity() {
         )
     }
 
+    private fun installCrashLogger() {
+        if (!crashLoggerInstalled.compareAndSet(false, true)) return
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                DiagnosticLogger.fatal(
+                    "native.uncaught",
+                    message = "Android 未捕获异常",
+                    error = throwable,
+                    data = mapOf("thread" to thread.name)
+                )
+            } catch (_: Exception) {
+            }
+            previous?.uncaughtException(thread, throwable)
+                ?: android.os.Process.killProcess(android.os.Process.myPid())
+        }
+    }
+
     private fun scanBilibiliCacheNative(rootPath: String?): List<Map<String, Any>> {
-        if (rootPath.isNullOrEmpty()) return emptyList()
+        val logger = DiagnosticLogger
+        if (rootPath.isNullOrEmpty()) {
+            logger.warning("native.scan.invalid_root", data = mapOf("reason" to "empty"))
+            return emptyList()
+        }
         val resultList = mutableListOf<Map<String, Any>>()
         val processedPaths = mutableSetOf<String>()
         docFileCache.clear() // 每次扫描前清空缓存
+        logger.info(
+            "native.scan.start",
+            data = mapOf(
+                "rootHash" to logger.pathHash(rootPath),
+                "hasSavedDirUri" to (savedDirUri != null),
+                "depthLimit" to 8
+            )
+        )
         
         try {
             val rootFile = File(rootPath)
             if (rootFile.exists() && rootFile.isDirectory) {
                 scanDirectoryRecursive(rootFile, rootPath, resultList, processedPaths, 0)
+            } else {
+                logger.warning(
+                    "native.scan.root_unavailable",
+                    data = mapOf(
+                        "rootHash" to logger.pathHash(rootPath),
+                        "exists" to rootFile.exists(),
+                        "isDirectory" to rootFile.isDirectory
+                    )
+                )
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            logger.error(
+                "native.scan.failed",
+                message = "原生扫描异常",
+                error = e,
+                data = mapOf("rootHash" to logger.pathHash(rootPath))
+            )
         }
         
+        logger.info(
+            "native.scan.completed",
+            data = mapOf(
+                "rootHash" to logger.pathHash(rootPath),
+                "resultCount" to resultList.size
+            )
+        )
         return resultList
     }
 
@@ -98,7 +172,15 @@ class MainActivity : AudioServiceActivity() {
         depth: Int,
         currentDoc: DocumentFile? = null // 【核心优化】传入当前目录的 SAF 引用
     ) {
-        if (depth > 8) return
+        val logger = DiagnosticLogger
+        val dirHash = logger.pathHash(dir.absolutePath)
+        if (depth > 8) {
+            logger.warning(
+                "native.scan.depth_limit",
+                data = mapOf("dirHash" to dirHash, "depth" to depth)
+            )
+            return
+        }
         
         // 1. 尝试获取当前目录的 SAF 引用（如果上层没传下来，则尝试从缓存或根路径解析）
         var docForThisDir = currentDoc
@@ -120,6 +202,12 @@ class MainActivity : AudioServiceActivity() {
                 }
             }
         }
+        if (docForThisDir == null && savedDirUri != null) {
+            logger.debug(
+                "native.scan.doc_unavailable",
+                data = mapOf("dirHash" to dirHash, "depth" to depth)
+            )
+        }
 
         // 2. 利用 SAF 引用直接读取 entry.json（极速）
         if (docForThisDir != null) {
@@ -139,19 +227,60 @@ class MainActivity : AudioServiceActivity() {
                                 "owner_name" to json.optString("owner_name"),
                                 "cover" to json.optString("cover")
                             )
+                            logger.debug(
+                                "native.scan.entry_json.parsed",
+                                data = mapOf(
+                                    "dirHash" to dirHash,
+                                    "hasTitle" to true,
+                                    "hasOwner" to json.optString("owner_name").isNotEmpty(),
+                                    "hasCover" to json.optString("cover").isNotEmpty()
+                                )
+                            )
+                        } else {
+                            logger.warning(
+                                "native.scan.entry_json.empty_title",
+                                data = mapOf("dirHash" to dirHash)
+                            )
                         }
                     }
-                } catch (e: Exception) { /* ignore */ }
+                } catch (e: Exception) {
+                    logger.warning(
+                        "native.scan.entry_json.failed",
+                        message = "entry.json 读取或解析失败",
+                        error = e,
+                        data = mapOf("dirHash" to dirHash)
+                    )
+                }
+            } else if (entryDoc != null) {
+                logger.warning(
+                    "native.scan.entry_json.unreadable",
+                    data = mapOf("dirHash" to dirHash)
+                )
             }
         }
 
-        val files = dir.listFiles() ?: return
+        val files = dir.listFiles()
+        if (files == null) {
+            logger.warning(
+                "native.scan.directory_list_failed",
+                data = mapOf("dirHash" to dirHash, "depth" to depth)
+            )
+            return
+        }
         for (file in files) {
             if (file.isDirectory) {
                 if (file.absolutePath.startsWith(rootPath) && !isSystemDirectory(file.absolutePath)) {
                     // 3. 递归时，将子目录的 DocumentFile 引用传下去
                     val childDoc = docForThisDir?.findFile(file.name)
                     scanDirectoryRecursive(file, rootPath, resultList, processedPaths, depth + 1, childDoc)
+                } else if (isSystemDirectory(file.absolutePath)) {
+                    logger.debug(
+                        "native.scan.system_directory_skipped",
+                        data = mapOf(
+                            "dirHash" to logger.pathHash(file.absolutePath),
+                            "depth" to depth
+                        )
+                    )
                 }
             } else {
                 val lowerName = file.name.lowercase()
@@ -170,8 +299,16 @@ class MainActivity : AudioServiceActivity() {
         resultList: MutableList<Map<String, Any>>,
         processedPaths: MutableSet<String>
     ) {
+        val logger = DiagnosticLogger
         val audioPath = audioFile.absolutePath
-        if (processedPaths.contains(audioPath)) return
+        val audioHash = logger.pathHash(audioPath)
+        if (processedPaths.contains(audioPath)) {
+            logger.debug(
+                "native.scan.audio.duplicate",
+                data = mapOf("mediaHash" to audioHash)
+            )
+            return
+        }
 
         var bestAudioPath: String? = null
         var meta: Map<String, Any>? = null
@@ -186,15 +323,28 @@ class MainActivity : AudioServiceActivity() {
             }
         }
 
-        if (bestAudioPath == null) return
+        if (bestAudioPath == null) {
+            logger.debug(
+                "native.scan.audio.skipped",
+                data = mapOf(
+                    "mediaHash" to audioHash,
+                    "reason" to "prefer_audio_m4s"
+                )
+            )
+            return
+        }
 
         // 2. 从当前目录或父目录缓存中查找元数据
         var currentDir: File? = audioFile.parentFile
+        var metaSource = "fallback"
+        var metaDepth = 0
         for (i in 0..2) {
             if (currentDir == null) break
             val dirPath = currentDir.absolutePath
             if (metaCache.containsKey(dirPath)) {
                 meta = metaCache[dirPath]
+                metaSource = "entry_json"
+                metaDepth = i
                 break
             }
             currentDir = currentDir.parentFile
@@ -211,6 +361,18 @@ class MainActivity : AudioServiceActivity() {
             musicMap["cover"] = meta["cover"] as String
         }
         resultList.add(musicMap)
+        logger.debug(
+            "native.scan.audio.selected",
+            data = mapOf(
+                "mediaHash" to audioHash,
+                "audioType" to if (audioFile.name.lowercase() == "audio.m4s") "audio.m4s" else "mp3",
+                "metaSource" to metaSource,
+                "metaDepth" to metaDepth,
+                "hasTitle" to (meta?.get("title") != null),
+                "hasAuthor" to (meta?.get("owner_name") != null),
+                "hasCover" to (meta?.get("cover") != null)
+            )
+        )
         
         // 【UI 优化】实时推送扫描进度到 Dart 层
         runOnUiThread {
@@ -223,7 +385,14 @@ class MainActivity : AudioServiceActivity() {
      * 通过 SAF 读取文件内容，并缓存 DocumentFile 引用以加速后续查找。
      */
     private fun readEntryJsonViaSAF(absolutePath: String): String? {
-        if (savedDirUri == null) return null
+        val logger = DiagnosticLogger
+        if (savedDirUri == null) {
+            logger.warning(
+                "native.saf.entry_json.no_tree_uri",
+                data = mapOf("mediaHash" to logger.pathHash(absolutePath))
+            )
+            return null
+        }
         
         // 先查缓存
         if (docFileCache.containsKey(absolutePath)) {
@@ -232,7 +401,13 @@ class MainActivity : AudioServiceActivity() {
                 try {
                     val inputStream = contentResolver.openInputStream(cachedDoc.uri)
                     return inputStream?.bufferedReader()?.use { it.readText() }
-                } catch (e: Exception) { /* ignore */ }
+                } catch (e: Exception) {
+                    logger.warning(
+                        "native.saf.entry_json.cache_read_failed",
+                        error = e,
+                        data = mapOf("mediaHash" to logger.pathHash(absolutePath))
+                    )
+                }
             }
         }
 
@@ -260,11 +435,19 @@ class MainActivity : AudioServiceActivity() {
                     val inputStream = contentResolver.openInputStream(currentDoc.uri)
                     val content = inputStream?.bufferedReader()?.use { it.readText() }
                     inputStream?.close()
+                    logger.debug(
+                        "native.saf.entry_json.read",
+                        data = mapOf("mediaHash" to logger.pathHash(absolutePath))
+                    )
                     return content
                 }
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            logger.warning(
+                "native.saf.entry_json.failed",
+                error = e,
+                data = mapOf("mediaHash" to logger.pathHash(absolutePath))
+            )
         }
         return null
     }
@@ -280,8 +463,12 @@ class MainActivity : AudioServiceActivity() {
     }
 
     private fun listFilesNative(path: String?): List<Map<String, Any>> {
+        val logger = DiagnosticLogger
         val resultList = mutableListOf<Map<String, Any>>()
-        if (path.isNullOrEmpty()) return resultList
+        if (path.isNullOrEmpty()) {
+            logger.warning("native.list_files.empty_path")
+            return resultList
+        }
         
         // 尝试使用 DocumentFile (SAF) 方式
         if (savedDirUri != null) {
@@ -305,11 +492,22 @@ class MainActivity : AudioServiceActivity() {
                                 "isDirectory" to doc.isDirectory
                             ))
                         }
+                        logger.debug(
+                            "native.list_files.saf.completed",
+                            data = mapOf(
+                                "dirHash" to logger.pathHash(path),
+                                "count" to resultList.size
+                            )
+                        )
                         return resultList
                     }
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
+                logger.warning(
+                    "native.list_files.saf.failed",
+                    error = e,
+                    data = mapOf("dirHash" to logger.pathHash(path))
+                )
             }
         }
 
@@ -324,15 +522,38 @@ class MainActivity : AudioServiceActivity() {
                         "isDirectory" to file.isDirectory
                     ))
                 }
+                logger.debug(
+                    "native.list_files.file.completed",
+                    data = mapOf(
+                        "dirHash" to logger.pathHash(path),
+                        "count" to resultList.size
+                    )
+                )
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            logger.warning(
+                "native.list_files.file.failed",
+                error = e,
+                data = mapOf("dirHash" to logger.pathHash(path))
+            )
         }
         return resultList
     }
 
     private fun getPlayableUri(path: String?): String? {
-        if (path.isNullOrEmpty()) return null
+        val logger = DiagnosticLogger
+        if (path.isNullOrEmpty()) {
+            logger.warning("native.playable_uri.empty_path")
+            return null
+        }
+        val mediaHash = logger.pathHash(path)
+        logger.info(
+            "native.playable_uri.start",
+            data = mapOf(
+                "mediaHash" to mediaHash,
+                "hasSavedDirUri" to (savedDirUri != null)
+            )
+        )
         if (savedDirUri != null) {
             try {
                 val rootPath = resolveRealPath(savedDirUri!!)
@@ -343,29 +564,80 @@ class MainActivity : AudioServiceActivity() {
                         currentDoc = currentDoc?.findFile(part)
                     }
                     if (currentDoc != null) {
+                        logger.info(
+                            "native.playable_uri.resolved",
+                            data = mapOf(
+                                "mediaHash" to mediaHash,
+                                "branch" to "saf",
+                                "scheme" to "content"
+                            )
+                        )
                         return currentDoc.uri.toString()
+                    } else {
+                        logger.warning(
+                            "native.playable_uri.saf_not_found",
+                            data = mapOf("mediaHash" to mediaHash)
+                        )
                     }
+                } else {
+                    logger.warning(
+                        "native.playable_uri.outside_tree",
+                        data = mapOf(
+                            "mediaHash" to mediaHash,
+                            "rootResolved" to (rootPath != null)
+                        )
+                    )
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
+                logger.error(
+                    "native.playable_uri.saf_failed",
+                    error = e,
+                    data = mapOf("mediaHash" to mediaHash)
+                )
             }
         }
+        logger.info(
+            "native.playable_uri.fallback",
+            data = mapOf("mediaHash" to mediaHash, "branch" to "file_path")
+        )
         return path
     }
 
     private fun readEntryJsonNative(path: String?): String? {
-        if (path.isNullOrEmpty()) return null
+        val logger = DiagnosticLogger
+        if (path.isNullOrEmpty()) {
+            logger.warning("native.entry_json.empty_path")
+            return null
+        }
         return readEntryJsonViaSAF(path) ?: run {
             try {
                 val file = File(path)
-                if (file.exists() && file.canRead()) file.readText() else null
+                if (file.exists() && file.canRead()) {
+                    logger.debug(
+                        "native.entry_json.file_read",
+                        data = mapOf("fileHash" to logger.pathHash(path))
+                    )
+                    file.readText()
+                } else {
+                    logger.warning(
+                        "native.entry_json.file_unavailable",
+                        data = mapOf("fileHash" to logger.pathHash(path))
+                    )
+                    null
+                }
             } catch (e: Exception) {
+                logger.warning(
+                    "native.entry_json.file_failed",
+                    error = e,
+                    data = mapOf("fileHash" to logger.pathHash(path))
+                )
                 null
             }
         }
     }
 
     private fun openDirectoryPicker() {
+        DiagnosticLogger.info("native.directory_picker.open")
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         startActivityForResult(intent, PICK_DIR_REQUEST_CODE)
@@ -376,33 +648,74 @@ class MainActivity : AudioServiceActivity() {
         if (requestCode == PICK_DIR_REQUEST_CODE && resultCode == RESULT_OK && data != null) {
             val uri: Uri? = data.data
             savedDirUri = uri
-            contentResolver.takePersistableUriPermission(uri!!, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri!!,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+                DiagnosticLogger.info("native.directory_picker.permission_persisted")
+            } catch (e: Exception) {
+                DiagnosticLogger.warning(
+                    "native.directory_picker.permission_persist_failed",
+                    error = e
+                )
+            }
             val path = resolveRealPath(uri)
+            DiagnosticLogger.info(
+                "native.directory_picker.selected",
+                data = mapOf("resolved" to (path != null))
+            )
             resultCallback?.success(path)
             resultCallback = null
         } else {
+            DiagnosticLogger.info(
+                "native.directory_picker.cancelled",
+                data = mapOf("requestCode" to requestCode)
+            )
             resultCallback?.success(null)
             resultCallback = null
         }
     }
 
     private fun resolveRealPath(uri: Uri?): String? {
-        if (uri == null) return null
-        val uriPath = uri.path ?: return null
+        if (uri == null) {
+            DiagnosticLogger.warning("native.path_resolve.null_uri")
+            return null
+        }
+        val uriPath = uri.path
+        if (uriPath == null) {
+            DiagnosticLogger.warning("native.path_resolve.no_uri_path")
+            return null
+        }
         
         if (uriPath.contains("MuMuShared")) {
             val parts = uriPath.split(":")
             if (parts.size > 1) {
                 val subPath = parts[1].replace("/tree/", "").replace("/document/", "")
-                return File(Environment.getExternalStorageDirectory(), subPath).absolutePath
+                val resolved = File(Environment.getExternalStorageDirectory(), subPath).absolutePath
+                DiagnosticLogger.info(
+                    "native.path_resolve.mumu",
+                    data = mapOf("rootHash" to DiagnosticLogger.pathHash(resolved))
+                )
+                return resolved
             }
+            DiagnosticLogger.warning("native.path_resolve.mumu_malformed")
         }
         
         if (uriPath.startsWith("/tree/primary:")) {
             val subPath = uriPath.replace("/tree/primary:", "")
-            return File(Environment.getExternalStorageDirectory(), subPath).absolutePath
+            val resolved = File(Environment.getExternalStorageDirectory(), subPath).absolutePath
+            DiagnosticLogger.info(
+                "native.path_resolve.primary",
+                data = mapOf("rootHash" to DiagnosticLogger.pathHash(resolved))
+            )
+            return resolved
         }
         
+        DiagnosticLogger.warning(
+            "native.path_resolve.fallback_external_root",
+            data = mapOf("uriPathHash" to DiagnosticLogger.pathHash(uriPath))
+        )
         return Environment.getExternalStorageDirectory().absolutePath
     }
 }

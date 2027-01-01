@@ -1,7 +1,9 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:audio_service/audio_service.dart';
 import 'providers/player_provider.dart';
 import 'providers/theme_provider.dart';
 import 'pages/home_page.dart';
@@ -9,13 +11,35 @@ import 'pages/settings_page.dart';
 import 'pages/scan_page.dart';
 import 'pages/about_page.dart';
 import 'pages/cache_management_page.dart';
+import 'pages/diagnostic_page.dart';
+import 'services/diagnostics/diagnostic_logger.dart';
+import 'services/diagnostics/diagnostic_service.dart';
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  print('[Main] Initializing app...');
+  await DiagnosticLogger.instance.initialize();
+  FlutterError.onError = (details) {
+    DiagnosticLogger.instance.error(
+      'flutter.error',
+      message: details.context?.toString(),
+      error: details.exception,
+      stackTrace: details.stack,
+    );
+    FlutterError.presentError(details);
+  };
+  ui.PlatformDispatcher.instance.onError = (error, stackTrace) {
+    DiagnosticLogger.instance.error(
+      'dart.uncaught',
+      error: error,
+      stackTrace: stackTrace,
+    );
+    return false;
+  };
+
+  DiagnosticLogger.instance.info('app.main.start');
   try {
     final player = await initAudioService();
-    print('[Main] Audio service initialized, starting app.');
+    DiagnosticLogger.instance.info('app.audio_service.ready');
     runApp(
       MultiProvider(
         providers: [
@@ -25,8 +49,13 @@ void main() async {
         child: const MyApp(),
       ),
     );
-  } catch (e) {
-    print('[Main] Failed to initialize audio service: $e');
+  } catch (error, stackTrace) {
+    DiagnosticLogger.instance.error(
+      'app.audio_service.failed',
+      message: '音频服务初始化失败，使用普通播放器启动',
+      error: error,
+      stackTrace: stackTrace,
+    );
     // 即使音频服务初始化失败，也尝试启动应用
     runApp(
       MultiProvider(
@@ -40,8 +69,36 @@ void main() async {
   }
 }
 
-class MyApp extends StatelessWidget {
+class MyApp extends StatefulWidget {
   const MyApp({super.key});
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    DiagnosticLogger.instance.info(
+      'app.lifecycle',
+      data: <String, Object?>{'state': state.name},
+    );
+    if (state == AppLifecycleState.resumed) {
+      unawaited(DiagnosticService.instance.retryPendingUploads());
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -67,6 +124,7 @@ class MyApp extends StatelessWidget {
             '/scan': (context) => const ScanPage(),
             '/about': (context) => const AboutPage(),
             '/cache-management': (context) => const CacheManagementPage(),
+            '/diagnostics': (context) => const DiagnosticPage(),
           },
         );
       },
