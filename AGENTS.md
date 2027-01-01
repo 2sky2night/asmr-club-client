@@ -21,7 +21,7 @@ flutter build apk --release
 
 - `pubspec.yaml` 要求 Dart SDK `^3.11.5`，静态检查使用 `flutter_lints`（见 `analysis_options.yaml`）。
 - CI 位于 `.github/workflows/ci.yml`：使用 Java 17 和 Flutter 3.41.9，在推送到 `main`、PR 或手动触发时运行发布工具测试、`flutter analyze`、`flutter test` 并构建 APK 产物。
-- 发布位于 `.github/workflows/release.yml`：由 `v*` 标签触发，校验版本与更新日志、重新运行检查、使用正式签名构建 APK，并以草稿方式上传产物和校验文件后再公开 Release。
+- 发布位于 `.github/workflows/release.yml`：由 `v*` 标签触发，校验版本与更新日志、重新运行检查、使用正式签名构建 APK，并以草稿方式上传产物和校验文件后再公开 Release；`v*-beta.*` 标签会标记为预发布（prerelease）。
 - 修改原生代码后，至少应验证 Android 真机或模拟器上的目录选择、扫描和播放流程。
 
 ## 架构地图
@@ -59,10 +59,23 @@ flutter build apk --release
 
 ### 版本与发布
 
-- 版本号以 `pubspec.yaml` 的 `version: Major.Minor.Patch+Build` 为准（当前为 `0.5.0+6`）。
+- 版本号以 `pubspec.yaml` 的 `version: Major.Minor.Patch+Build` 为准（当前为 `0.5.0+6`）；体验版为 `Major.Minor.Patch-beta.n+Build`。
 - `CHANGELOG.md` 作为 Flutter asset 打包，由关于页通过 `rootBundle` 读取；提交信息遵循 Conventional Commits，日志格式由根目录 `cliff.toml` 配置。
-- 发布使用仓库内的 `.agents/skills/asmr-club-release` skill：自动确定版本号、生成面向用户的 `CHANGELOG.md`、更新 `pubspec.yaml` 与中英文 README、等待 CI 后打 `vX.Y.Z` 标签并核验 GitHub Release。`0.x` 阶段不会自动升到 `1.0.0`，构建号每次递增。
+- 发布使用仓库内的 `.agents/skills/asmr-club-release` skill：自动确定版本号、生成面向用户的 `CHANGELOG.md`、更新 `pubspec.yaml` 与中英文 README、等待 CI 后打标签并核验 GitHub Release。`0.x` 阶段不会自动升到 `1.0.0`，构建号每次递增。
+- 版本号只通过 `tool/release_tools.py` 修改：`bump` 用于自动正式升版，`set-version` 用于明确正式目标，`prerelease x.y.z` 用于创建或递增体验版（`x.y.z-beta.n+build`），`promote x.y.z` 用于把体验版转为正式版；`verify` 与 `notes` 同时支持正式标签 `vX.Y.Z` 和预发布标签 `vX.Y.Z-beta.n`。不要手工编辑 `pubspec.yaml`、`README.md`、`README.en.md` 的版本文本。
+- 体验版固定使用 `release/x.y.z` 分支，标签 `vx.y.z-beta.n`，Release 为预发布；转正时把该分支合并回 `main` 并用 `promote` 发布正式版 `vx.y.z`。
 - Android 正式签名由 GitHub Secrets 提供：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`；不得把密钥或密码写入仓库。
+
+## 标准迭代流程（PR 优先）
+
+- 改动任何文件、配置或实施方案前，先给出完整可行性计划；用户明确要求直接执行时也要先列出计划。
+- 从最新 `main` 创建短分支（`feat/`、`fix/`、`docs/`、`chore/` 等前缀），小步提交，提交信息遵循 Conventional Commits，本地能运行的检查先运行。
+- 推送分支并创建 PR，按 `.github/pull_request_template.md` 填写描述，等待 `Analyze and test` 与 `Build Android APK` 两个必需检查全部通过。
+- CI 通过后无需再次询问用户，直接 squash 合并到 `main`、删除远程与本地分支并同步本地 `main`。
+- 合并完成后，若改动包含用户可见变化，自动调用 `.agents/skills/asmr-club-release` skill 的“直接正式发布”流程（按规则自动选择 minor/patch，`0.x` 不自动升 `1.0.0`）；纯文档、测试、CI、重构、发布工具等内部改动不发布。
+- 只有用户明确要求“体验版/预发布/beta”时才发布体验版；体验版转正同样由用户明确要求后执行。
+- `main` 已启用分支保护（必须通过 PR、两项必需检查、管理员同样受限、禁止强推与删除），不要尝试直接推送 `main`。
+- 本机没有 `gh` CLI：通过 `git credential fill` 在内存中取凭据并调用 GitHub REST API 创建/合并 PR，不要打印 token；`git push`/`git pull` 访问 GitHub 若因连接重置失败，临时指定系统代理端口（端口以当时实测为准，见项目踩坑笔记）。
 
 ## 开发约定
 
@@ -75,5 +88,6 @@ flutter build apk --release
 ## 测试与已知现状
 
 - 当前 Dart 测试主要覆盖诊断日志，`tool/` 下另有发布工具测试；不要把“现有测试通过”当作完整功能验证。改动核心逻辑时，优先补充针对性的单元/Widget 测试，并在有 Flutter SDK 的环境中运行 `flutter analyze` 和 `flutter test`。
+- `tool/test_release_tools.py` 覆盖正式版升版、体验版创建/递增、转正、标签校验与发布说明提取；改动 `tool/release_tools.py` 或 `.github/workflows/release.yml` 时必须保持其通过。
 - 用户向 README（`README.md` / `README.en.md`）、开发者文档（`docs/DEVELOPMENT.md` / `docs/DEVELOPMENT.en.md`）和旧版项目说明可能滞后于源码（例如扫描深度、路径去重实现、版本号等）；发生冲突时以当前代码和 `pubspec.yaml` 为准，并顺手修正相关文档。
 - 当前工作区没有 `flutter`/`dart` 命令时，可先完成静态检查和代码审查，但不要声称已运行构建或测试。
