@@ -1,0 +1,34 @@
+#!/bin/sh
+set -eu
+
+git diff --cached --check
+
+forbidden=$(git diff --cached --name-only --diff-filter=ACMR | grep -Ei '(^|/)(key\.properties|credentials\.(json|txt)|\.env|.*\.(jks|keystore|p12|pfx))$' || true)
+if [ -n "$forbidden" ]; then
+  printf '%s\n' "禁止提交签名文件或凭据文件：" >&2
+  printf '%s\n' "$forbidden" >&2
+  exit 1
+fi
+
+if git grep --cached -I -n -E '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}' -- . ':(exclude).githooks/pre-commit' >/dev/null 2>&1; then
+  printf '%s\n' "检测到疑似私钥或 GitHub 凭据，请先移除敏感内容" >&2
+  exit 1
+fi
+
+if command -v python >/dev/null 2>&1; then
+  python -m unittest discover -s tool -p "test_*.py"
+elif command -v python3 >/dev/null 2>&1; then
+  python3 -m unittest discover -s tool -p "test_*.py"
+else
+  printf '%s\n' "提示：未检测到 Python，跳过发布工具测试" >&2
+fi
+
+relevant=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^(lib/|test/|android/)|^(pubspec\.(yaml|lock)|analysis_options\.yaml)$|^\.github/workflows/' || true)
+if [ -n "$relevant" ]; then
+  if command -v flutter >/dev/null 2>&1; then
+    flutter analyze --no-fatal-infos
+    flutter test
+  else
+    printf '%s\n' "提示：未检测到 Flutter，跳过本地静态检查和测试；请等待云端 CI 验证" >&2
+  fi
+fi
