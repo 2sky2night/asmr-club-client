@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/sleep_timer_provider.dart';
+import '../services/diagnostics/diagnostic_logger.dart';
 
 /// 应用左侧菜单抽屉。
 class AppDrawer extends StatelessWidget {
@@ -36,6 +37,10 @@ class AppDrawer extends StatelessWidget {
                   ? Text(SleepTimerProvider.formatRemaining(timer.remaining))
                   : null,
               onTap: () {
+                DiagnosticLogger.instance.info(
+                  'menu.drawer.item_tap',
+                  data: const <String, Object?>{'item': 'sleep_timer'},
+                );
                 Navigator.of(context).pop();
                 onSleepTimerTap();
               },

@@ -15,6 +15,9 @@ import 'pages/cache_management_page.dart';
 import 'pages/diagnostic_page.dart';
 import 'services/diagnostics/diagnostic_logger.dart';
 import 'services/diagnostics/diagnostic_service.dart';
+import 'widgets/app_drawer.dart';
+import 'widgets/immersive_player.dart';
+import 'widgets/sleep_timer_dialog.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -150,16 +153,47 @@ class MainNavigationPage extends StatefulWidget {
 
 class _MainNavigationPageState extends State<MainNavigationPage> {
   int _currentIndex = 0;
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
-  final List<Widget> _pages = const [
-    HomePage(),
-    SettingsPage(),
-  ];
+  void _openDrawer() {
+    DiagnosticLogger.instance.info('menu.drawer.open_request');
+    _scaffoldKey.currentState?.openDrawer();
+  }
+
+  Future<void> _openSleepTimerDialog() async {
+    DiagnosticLogger.instance.info('sleep_timer.menu.tap');
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (!mounted) return;
+
+    final timer = context.read<SleepTimerProvider>();
+    DiagnosticLogger.instance.info(
+      'sleep_timer.dialog.open',
+      data: <String, Object?>{'active': timer.isActive},
+    );
+    final started = await showSleepTimerDialog(context);
+    if (!mounted) return;
+    DiagnosticLogger.instance.info(
+      'sleep_timer.dialog.closed',
+      data: <String, Object?>{'started': started == true},
+    );
+    if (started == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已开启定时关闭')),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Consumer<PlayerProvider>(
       builder: (context, player, child) {
+        final pages = <Widget>[
+          HomePage(
+            onOpenMenu: _openDrawer,
+          ),
+          const SettingsPage(),
+        ];
+
         return PopScope(
           canPop: false,
           onPopInvokedWithResult: (didPop, result) async {
@@ -193,29 +227,50 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
               SystemNavigator.pop();
             }
           },
-          child: Scaffold(
-            body: IndexedStack(
-              index: _currentIndex,
-              children: _pages,
-            ),
-            bottomNavigationBar: BottomNavigationBar(
-              currentIndex: _currentIndex,
-              onTap: (index) {
-                setState(() {
-                  _currentIndex = index;
-                });
-              },
-              items: const [
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.home),
-                  label: '首页',
+          child: Stack(
+            children: [
+              Scaffold(
+                key: _scaffoldKey,
+                onDrawerChanged: (isOpened) {
+                  DiagnosticLogger.instance.info(
+                    'menu.drawer.state',
+                    data: <String, Object?>{'opened': isOpened},
+                  );
+                },
+                drawer: AppDrawer(onSleepTimerTap: _openSleepTimerDialog),
+                body: IndexedStack(
+                  index: _currentIndex,
+                  children: pages,
                 ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.settings),
-                  label: '设置',
+                bottomNavigationBar: BottomNavigationBar(
+                  currentIndex: _currentIndex,
+                  onTap: (index) {
+                    setState(() {
+                      _currentIndex = index;
+                    });
+                  },
+                  items: const [
+                    BottomNavigationBarItem(
+                      icon: Icon(Icons.home),
+                      label: '首页',
+                    ),
+                    BottomNavigationBarItem(
+                      icon: Icon(Icons.settings),
+                      label: '设置',
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+              if (player.isImmersive)
+                Positioned.fill(
+                  child: Material(
+                    color: Theme.of(context).scaffoldBackgroundColor,
+                    child: const SafeArea(
+                      child: ImmersivePlayer(),
+                    ),
+                  ),
+                ),
+            ],
           ),
         );
       },

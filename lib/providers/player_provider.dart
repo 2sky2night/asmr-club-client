@@ -452,6 +452,10 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
 
   /// 切换沉浸式模式
   void toggleImmersive(bool value) {
+    DiagnosticLogger.instance.info(
+      'playback.immersive.changed',
+      data: <String, Object?>{'value': value},
+    );
     _isImmersive = value;
     notifyListeners();
   }

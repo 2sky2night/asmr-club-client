@@ -4,9 +4,6 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_typeahead/flutter_typeahead.dart';
 import '../providers/player_provider.dart';
 import '../services/database_service.dart';
-import '../widgets/app_drawer.dart';
-import '../widgets/immersive_player.dart';
-import '../widgets/sleep_timer_dialog.dart';
 
 /// 搜索建议数据类
 class SearchSuggestion {
@@ -20,7 +17,12 @@ enum SuggestionType { history, music }
 
 /// 首页：包含播放列表和底部播放器
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({
+    super.key,
+    required this.onOpenMenu,
+  });
+
+  final VoidCallback onOpenMenu;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -29,7 +31,6 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
-  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   bool _showScrollToTop = false;
   List<String> _searchHistories = [];
 
@@ -76,27 +77,16 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// 打开定时关闭弹窗，新开启时给出提示。
-  Future<void> _openSleepTimerDialog() async {
-    final started = await showSleepTimerDialog(context);
-    if (!mounted || started != true) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已开启定时关闭')),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Consumer<PlayerProvider>(
       builder: (context, player, child) {
         return Scaffold(
-          key: _scaffoldKey,
-          drawer: AppDrawer(onSleepTimerTap: _openSleepTimerDialog),
           appBar: AppBar(
             leading: IconButton(
               icon: const Icon(Icons.menu),
               tooltip: '打开菜单',
-              onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+              onPressed: widget.onOpenMenu,
             ),
           ),
           body: Listener(
@@ -331,12 +321,6 @@ class _HomePageState extends State<HomePage> {
                     _buildMiniPlayer(context, player),
                 ],
               ),
-              
-              // 沉浸式播放器（全屏覆盖）
-              if (player.isImmersive)
-                Positioned.fill(
-                  child: ImmersivePlayer(),
-                ),
               
               // 滚动到顶部悬浮球（沉浸式模式下隐藏）
               if (_showScrollToTop && !player.isImmersive)

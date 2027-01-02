@@ -109,15 +109,49 @@ void main() {
       expect(SleepTimerProvider.formatRemaining(Duration.zero), '00:00:00');
     });
 
-    test('parses only integer hours between 1 and 99', () {
+    test('parses hour and minute units within range', () {
       expect(SleepTimerProvider.parseHours('1'), 1);
       expect(SleepTimerProvider.parseHours(' 99 '), 99);
-      expect(SleepTimerProvider.parseHours('0'), isNull);
+      expect(SleepTimerProvider.parseHours('0'), 0);
       expect(SleepTimerProvider.parseHours('100'), isNull);
-      expect(SleepTimerProvider.parseHours(''), isNull);
+      expect(SleepTimerProvider.parseHours(''), 0);
       expect(SleepTimerProvider.parseHours('1.5'), isNull);
       expect(SleepTimerProvider.parseHours('abc'), isNull);
       expect(SleepTimerProvider.parseHours('-2'), isNull);
+
+      expect(SleepTimerProvider.parseMinutes('30'), 30);
+      expect(SleepTimerProvider.parseMinutes('59'), 59);
+      expect(SleepTimerProvider.parseMinutes('0'), 0);
+      expect(SleepTimerProvider.parseMinutes('60'), isNull);
+      expect(SleepTimerProvider.parseMinutes(''), 0);
+    });
+
+    test('parses combined hours and minutes into a duration', () {
+      expect(
+        SleepTimerProvider.parseDuration(hours: '1', minutes: '30'),
+        const Duration(hours: 1, minutes: 30),
+      );
+      expect(
+        SleepTimerProvider.parseDuration(hours: '', minutes: '30'),
+        const Duration(minutes: 30),
+      );
+      expect(
+        SleepTimerProvider.parseDuration(hours: '99', minutes: '0'),
+        const Duration(hours: 99),
+      );
+      expect(SleepTimerProvider.parseDuration(hours: '', minutes: ''), isNull);
+      expect(
+        SleepTimerProvider.parseDuration(hours: '0', minutes: '0'),
+        isNull,
+      );
+      expect(
+        SleepTimerProvider.parseDuration(hours: '99', minutes: '1'),
+        isNull,
+      );
+      expect(
+        SleepTimerProvider.parseDuration(hours: '1', minutes: '60'),
+        isNull,
+      );
     });
   });
 }

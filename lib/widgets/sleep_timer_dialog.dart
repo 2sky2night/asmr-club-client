@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/sleep_timer_provider.dart';
+import '../services/diagnostics/diagnostic_logger.dart';
 
 /// 显示定时关闭弹窗，返回是否开启了新的定时关闭。
 Future<bool?> showSleepTimerDialog(BuildContext context) {
@@ -23,6 +24,8 @@ class SleepTimerDialog extends StatefulWidget {
 class _SleepTimerDialogState extends State<SleepTimerDialog> {
   final TextEditingController _hoursController =
       TextEditingController(text: '1');
+  final TextEditingController _minutesController =
+      TextEditingController(text: '0');
   String? _errorText;
   late final bool _showCountdown;
 
@@ -30,33 +33,60 @@ class _SleepTimerDialogState extends State<SleepTimerDialog> {
   void initState() {
     super.initState();
     _showCountdown = context.read<SleepTimerProvider>().isActive;
+    DiagnosticLogger.instance.info(
+      'sleep_timer.dialog.init',
+      data: <String, Object?>{'countdownMode': _showCountdown},
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      DiagnosticLogger.instance.info('sleep_timer.dialog.first_frame');
+    });
   }
 
   @override
   void dispose() {
     _hoursController.dispose();
+    _minutesController.dispose();
     super.dispose();
   }
 
-  void _fillHours(String hours) {
-    _hoursController.text = hours;
-    _hoursController.selection = TextSelection.collapsed(offset: hours.length);
+  void _fillDuration(int hours, int minutes) {
+    final hoursText = hours.toString();
+    final minutesText = minutes.toString();
+    _hoursController.text = hoursText;
+    _hoursController.selection =
+        TextSelection.collapsed(offset: hoursText.length);
+    _minutesController.text = minutesText;
+    _minutesController.selection =
+        TextSelection.collapsed(offset: minutesText.length);
     setState(() {
       _errorText = null;
     });
   }
 
-  void _submit() {
-    final hours = SleepTimerProvider.parseHours(_hoursController.text);
-    if (hours == null) {
+  void _clearError() {
+    if (_errorText != null) {
       setState(() {
-        _errorText = '请输入 1-99 的整数小时';
+        _errorText = null;
+      });
+    }
+  }
+
+  void _submit() {
+    final duration = SleepTimerProvider.parseDuration(
+      hours: _hoursController.text,
+      minutes: _minutesController.text,
+    );
+    if (duration == null) {
+      DiagnosticLogger.instance.info('sleep_timer.dialog.invalid_input');
+      setState(() {
+        _errorText = '请输入有效时长（最长 99 小时，分钟 0-59）';
       });
       return;
     }
 
     final timer = context.read<SleepTimerProvider>();
-    if (!timer.start(Duration(hours: hours))) {
+    if (!timer.start(duration)) {
+      DiagnosticLogger.instance.info('sleep_timer.dialog.start_rejected');
       setState(() {
         _errorText = '已有定时关闭任务';
       });
@@ -88,41 +118,72 @@ class _SleepTimerDialogState extends State<SleepTimerDialog> {
       children: [
         const Text('倒计时结束后自动暂停播放'),
         const SizedBox(height: 16),
-        TextField(
-          controller: _hoursController,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          inputFormatters: [
-            FilteringTextInputFormatter.digitsOnly,
-            LengthLimitingTextInputFormatter(2),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _hoursController,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(2),
+                ],
+                decoration: const InputDecoration(
+                  labelText: '小时',
+                  hintText: '0-99',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (_) => _clearError(),
+                onSubmitted: (_) => _submit(),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _minutesController,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(2),
+                ],
+                decoration: const InputDecoration(
+                  labelText: '分钟',
+                  hintText: '0-59',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (_) => _clearError(),
+                onSubmitted: (_) => _submit(),
+              ),
+            ),
           ],
-          decoration: InputDecoration(
-            labelText: '小时',
-            hintText: '1-99',
-            suffixText: '小时',
-            errorText: _errorText,
-            border: const OutlineInputBorder(),
-          ),
-          onChanged: (_) {
-            if (_errorText != null) {
-              setState(() {
-                _errorText = null;
-              });
-            }
-          },
-          onSubmitted: (_) => _submit(),
         ),
+        if (_errorText != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              _errorText!,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.error,
+                fontSize: 12,
+              ),
+            ),
+          ),
         const SizedBox(height: 12),
         Wrap(
           spacing: 8,
+          runSpacing: 8,
           children: [
             ActionChip(
+              label: const Text('30 分钟'),
+              onPressed: () => _fillDuration(0, 30),
+            ),
+            ActionChip(
               label: const Text('1 小时'),
-              onPressed: () => _fillHours('1'),
+              onPressed: () => _fillDuration(1, 0),
             ),
             ActionChip(
               label: const Text('2 小时'),
-              onPressed: () => _fillHours('2'),
+              onPressed: () => _fillDuration(2, 0),
             ),
           ],
         ),

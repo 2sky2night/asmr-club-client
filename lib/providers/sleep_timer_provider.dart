@@ -16,8 +16,8 @@ class SleepTimerProvider extends ChangeNotifier {
         _now = now ?? DateTime.now,
         _tickInterval = tickInterval;
 
-  static const int minHours = 1;
   static const int maxHours = 99;
+  static const int maxMinutes = 59;
 
   final Future<void> Function() _onExpire;
   final DateTime Function() _now;
@@ -115,13 +115,33 @@ class SleepTimerProvider extends ChangeNotifier {
         '${seconds.toString().padLeft(2, '0')}';
   }
 
-  /// 解析用户输入的小时数，仅接受 1-99 的整数。
-  static int? parseHours(String input) {
+  /// 解析用户输入的小时数，空值按 0 处理，仅接受 0-99 的整数。
+  static int? parseHours(String input) => _parseUnit(input, maxValue: maxHours);
+
+  /// 解析用户输入的分钟数，空值按 0 处理，仅接受 0-59 的整数。
+  static int? parseMinutes(String input) =>
+      _parseUnit(input, maxValue: maxMinutes);
+
+  /// 解析小时和分钟输入，返回总时长；非法、为 0 或超过 99 小时时返回 null。
+  static Duration? parseDuration({
+    required String hours,
+    required String minutes,
+  }) {
+    final hoursValue = parseHours(hours);
+    final minutesValue = parseMinutes(minutes);
+    if (hoursValue == null || minutesValue == null) return null;
+    if (hoursValue * 60 + minutesValue > maxHours * 60) return null;
+    final duration = Duration(hours: hoursValue, minutes: minutesValue);
+    return duration <= Duration.zero ? null : duration;
+  }
+
+  static int? _parseUnit(String input, {required int maxValue}) {
     final text = input.trim();
-    if (text.isEmpty || !RegExp(r'^\d{1,2}$').hasMatch(text)) return null;
-    final hours = int.tryParse(text);
-    if (hours == null || hours < minHours || hours > maxHours) return null;
-    return hours;
+    if (text.isEmpty) return 0;
+    if (!RegExp(r'^\d{1,2}$').hasMatch(text)) return null;
+    final value = int.tryParse(text);
+    if (value == null || value < 0 || value > maxValue) return null;
+    return value;
   }
 
   @override
