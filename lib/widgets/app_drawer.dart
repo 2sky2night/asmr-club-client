@@ -1,0 +1,48 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../providers/sleep_timer_provider.dart';
+
+/// 应用左侧菜单抽屉。
+class AppDrawer extends StatelessWidget {
+  const AppDrawer({
+    super.key,
+    required this.onSleepTimerTap,
+  });
+
+  final VoidCallback onSleepTimerTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final timer = context.watch<SleepTimerProvider>();
+
+    return Drawer(
+      child: SafeArea(
+        child: ListView(
+          padding: EdgeInsets.zero,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
+              child: Text(
+                'ASMR Club',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.timer_outlined),
+              title: const Text('定时关闭'),
+              subtitle: timer.isActive
+                  ? Text(SleepTimerProvider.formatRemaining(timer.remaining))
+                  : null,
+              onTap: () {
+                Navigator.of(context).pop();
+                onSleepTimerTap();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'providers/player_provider.dart';
+import 'providers/sleep_timer_provider.dart';
 import 'providers/theme_provider.dart';
 import 'pages/home_page.dart';
 import 'pages/settings_page.dart';
@@ -45,6 +46,9 @@ Future<void> main() async {
         providers: [
           ChangeNotifierProvider<PlayerProvider>.value(value: player),
           ChangeNotifierProvider(create: (_) => ThemeProvider()),
+          ChangeNotifierProvider(
+            create: (_) => SleepTimerProvider(onExpire: player.pause),
+          ),
         ],
         child: const MyApp(),
       ),
@@ -57,11 +61,15 @@ Future<void> main() async {
       stackTrace: stackTrace,
     );
     // 即使音频服务初始化失败，也尝试启动应用
+    final player = PlayerProvider();
     runApp(
       MultiProvider(
         providers: [
-          ChangeNotifierProvider(create: (_) => PlayerProvider()),
+          ChangeNotifierProvider<PlayerProvider>.value(value: player),
           ChangeNotifierProvider(create: (_) => ThemeProvider()),
+          ChangeNotifierProvider(
+            create: (_) => SleepTimerProvider(onExpire: player.pause),
+          ),
         ],
         child: const MyApp(),
       ),
