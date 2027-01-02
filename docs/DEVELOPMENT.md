@@ -43,6 +43,12 @@ python -m unittest discover -s tool -p "test_*.py" -v
 
 修改原生代码后，至少应在 Android 真机或模拟器上验证目录选择、扫描与播放流程。
 
+Windows 本机 Android 集成测试使用独立测试包：
+
+    .\tool\run_maestro.ps1 -Device emulator-5554
+
+脚本在应用私有目录生成静音测试文件，通过扫描服务导入，并运行歌单和播放相关用例；测试包与正式应用数据隔离，不接入 CI。设备选择、依赖、报告和未覆盖的系统目录授权等内容见[测试说明](../test/maestro/README.md)。
+
 ## 项目结构
 
 ```text
@@ -83,8 +89,8 @@ android/app/src/main/kotlin/com/example/asmr_club_client/
 ### 数据与状态
 
 - `lib/models/music.dart`：`Music` 模型字段为 `id`、`title`、`path`、`coverUrl`、`author`，负责 SQLite Map 与对象互转。
-- `lib/services/database_service.dart`：单例 `DatabaseService`，数据库 `asmr_club.db` 当前版本为 2；`music` 表按 `path` 唯一去重，`search_history` 表保存搜索历史。修改表结构时必须提升数据库版本并补充 `onUpgrade` 迁移。
-- `lib/providers/player_provider.dart`：`PlayerProvider` 同时继承 `BaseAudioHandler` 和 `ChangeNotifier`，负责播放列表、当前索引、播放模式、搜索、沉浸式状态，以及系统媒体通知栏的 `playbackState`/`mediaItem`。
+- `lib/services/database_service.dart`：单例 `DatabaseService`，数据库 `asmr_club.db` 当前版本为 3；`music` 表按 `path` 唯一去重，`playlists` 与 `playlist_music` 保存歌单及关联，`search_history` 保存搜索历史。升级时将已有歌曲加入文件扫描歌单；修改表结构时必须提升版本并补充 `onUpgrade` 迁移。
+- `lib/providers/player_provider.dart`：`PlayerProvider` 同时继承 `BaseAudioHandler` 和 `ChangeNotifier`，分别维护浏览歌单与播放队列，并负责当前索引、播放模式、搜索、沉浸式状态及系统媒体通知。
 - `lib/providers/theme_provider.dart`：主题模式保存在 `SharedPreferences` 的 `isDarkMode` 键中，默认浅色。
 
 ### 扫描链路

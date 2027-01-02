@@ -15,6 +15,7 @@ A lightweight local audio player built with Flutter, focused on a clean and dist
 - **Local media scanning**: Recursively scans only the directory you choose, recognizes audio files and metadata in Bilibili caches, and shows discovery progress in real time.
 - **Privacy first**: Only processes content inside directories you have authorized, with strict scope checks that avoid full-disk scans and duplicate entries.
 - **Immersive playback**: Seamlessly switch between the bottom mini player and full-screen immersive mode, with marquee titles for long names and smart duration formatting (HH:MM:SS).
+- **My playlists**: Create and delete custom playlists and add the current track from the full-screen player. Browsing another playlist does not interrupt playback. Scanned tracks are kept in the protected scan playlist.
 - **Persistent storage**: Manages playlists with a SQLite database and supports resuming playback, remembering the list, and silent background writes.
 - **Multiple formats**: Supports `.m4s` and `.mp3` audio, preferring `audio.m4s` in the same directory and falling back to `.mp3`.
 - **Smart search**: Provides search suggestions, search history, and matching by title or author.
@@ -31,8 +32,9 @@ A lightweight local audio player built with Flutter, focused on a clean and dist
 ## 🚀 Getting Started
 
 1. Open the app, go to the **Scan** page, and choose your Bilibili cache directory (the directory containing `entry.json` and audio files).
-2. Wait for the scan to finish. Discovered audio is deduplicated by path and added to the playlist.
-3. Tap an item to play. You can switch to immersive mode in the player, change the theme, and view diagnostic logs in **Settings**.
+2. Wait for the scan to finish. Discovered audio is deduplicated by path and added to the scan playlist.
+3. Open the playlist list from the side menu, or add the current track to a custom playlist from the full-screen player.
+4. Tap an item to play. You can switch to immersive mode in the player, change the theme, and view diagnostic logs in **Settings**.
 
 ## 🔒 Privacy & Security
 

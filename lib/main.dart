@@ -17,6 +17,7 @@ import 'services/diagnostics/diagnostic_logger.dart';
 import 'services/diagnostics/diagnostic_service.dart';
 import 'widgets/app_drawer.dart';
 import 'widgets/immersive_player.dart';
+import 'widgets/playlist_sheet.dart';
 import 'widgets/sleep_timer_dialog.dart';
 
 Future<void> main() async {
@@ -165,6 +166,13 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
     _scaffoldKey.currentState?.openDrawer();
   }
 
+  Future<void> _openPlaylists() async {
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (!mounted) return;
+    setState(() => _currentIndex = 0);
+    await showPlaylistSheet(context);
+  }
+
   Future<void> _openSleepTimerDialog() async {
     DiagnosticLogger.instance.info('sleep_timer.menu.tap');
     await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -182,9 +190,9 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
       data: <String, Object?>{'started': started == true},
     );
     if (started == true) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已开启定时关闭')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('已开启定时关闭')));
     }
   }
 
@@ -194,6 +202,7 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
       builder: (context, player, child) {
         final pages = <Widget>[
           HomePage(
+            key: ValueKey(player.browsedPlaylistId),
             onOpenMenu: _openDrawer,
           ),
           const SettingsPage(),
@@ -203,13 +212,13 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
           canPop: false,
           onPopInvokedWithResult: (didPop, result) async {
             if (didPop) return;
-            
+
             // 如果沉浸式播放器打开，关闭它
             if (player.isImmersive) {
               player.toggleImmersive(false);
               return;
             }
-            
+
             final shouldPop = await showDialog<bool>(
               context: context,
               builder: (context) => AlertDialog(
@@ -222,12 +231,15 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
                   ),
                   TextButton(
                     onPressed: () => Navigator.pop(context, true),
-                    child: const Text('确定', style: TextStyle(color: Colors.red)),
+                    child: const Text(
+                      '确定',
+                      style: TextStyle(color: Colors.red),
+                    ),
                   ),
                 ],
               ),
             );
-            
+
             if (shouldPop == true) {
               await player.savePlaybackState();
               SystemNavigator.pop();
@@ -243,11 +255,11 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
                     data: <String, Object?>{'opened': isOpened},
                   );
                 },
-                drawer: AppDrawer(onSleepTimerTap: _openSleepTimerDialog),
-                body: IndexedStack(
-                  index: _currentIndex,
-                  children: pages,
+                drawer: AppDrawer(
+                  onSleepTimerTap: _openSleepTimerDialog,
+                  onPlaylistsTap: _openPlaylists,
                 ),
+                body: IndexedStack(index: _currentIndex, children: pages),
                 bottomNavigationBar: BottomNavigationBar(
                   currentIndex: _currentIndex,
                   onTap: (index) {
@@ -271,9 +283,7 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
                 Positioned.fill(
                   child: Material(
                     color: Theme.of(context).scaffoldBackgroundColor,
-                    child: const SafeArea(
-                      child: ImmersivePlayer(),
-                    ),
+                    child: const SafeArea(child: ImmersivePlayer()),
                   ),
                 ),
             ],

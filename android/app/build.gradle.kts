@@ -66,6 +66,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            val e2eSuffix = System.getenv("ASMR_E2E_SUFFIX")
+            if (!e2eSuffix.isNullOrEmpty()) {
+                require(e2eSuffix.matches(Regex("r[0-9]+"))) { "Invalid E2E suffix" }
+                applicationIdSuffix = ".$e2eSuffix"
+            }
+        }
         release {
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")

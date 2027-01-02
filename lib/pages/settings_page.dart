@@ -81,7 +81,8 @@ class SettingsPage extends StatelessWidget {
 
               if (confirm == true && context.mounted) {
                 await DatabaseService().clearAllMusics();
-                context.read<PlayerProvider>().loadPlaylist();
+                if (!context.mounted) return;
+                await context.read<PlayerProvider>().loadPlaylist();
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(content: Text('播放列表已清空')),

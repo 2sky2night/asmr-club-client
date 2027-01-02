@@ -29,7 +29,7 @@ class _ScanPageState extends State<ScanPage> {
     'com.example.asmr_club_client/scan_progress',
   );
 
-  List<Music> _foundMusics = [];
+  final List<Music> _foundMusics = [];
   int _successCount = 0;
   int _failedCount = 0;
 
@@ -265,7 +265,7 @@ class _ScanPageState extends State<ScanPage> {
         const Text('音乐类型:', style: TextStyle(fontSize: 16)),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
-          value: _scanType,
+          initialValue: _scanType,
           items: const [
             DropdownMenuItem(value: 'bilibili', child: Text('Bilibili 缓存视频')),
             DropdownMenuItem(value: 'normal', child: Text('普通音乐 (暂不支持)')),

@@ -9,9 +9,11 @@ class AppDrawer extends StatelessWidget {
   const AppDrawer({
     super.key,
     required this.onSleepTimerTap,
+    required this.onPlaylistsTap,
   });
 
   final VoidCallback onSleepTimerTap;
+  final VoidCallback onPlaylistsTap;
 
   @override
   Widget build(BuildContext context) {
@@ -30,6 +32,14 @@ class AppDrawer extends StatelessWidget {
               ),
             ),
             const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.queue_music),
+              title: const Text('歌单列表'),
+              onTap: () {
+                Navigator.of(context).pop();
+                onPlaylistsTap();
+              },
+            ),
             ListTile(
               leading: const Icon(Icons.timer_outlined),
               title: const Text('定时关闭'),

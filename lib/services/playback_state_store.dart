@@ -30,6 +30,9 @@ class PlaybackStateStore {
       final rawPositionMs = decoded['positionMs'];
       final rawPlayMode = decoded['playMode'];
       return PlaybackSnapshot(
+        playlistId: decoded['playlistId'] is int
+            ? decoded['playlistId'] as int
+            : null,
         trackPath: rawTrackPath is String && rawTrackPath.isNotEmpty
             ? rawTrackPath
             : null,
@@ -55,6 +58,7 @@ class PlaybackStateStore {
     await preferences.setString(
       _snapshotKey,
       jsonEncode(<String, Object?>{
+        'playlistId': snapshot.playlistId,
         'trackPath': hasTrack ? trackPath : null,
         'positionMs': hasTrack && positionMs > 0 ? positionMs : 0,
         'playMode': snapshot.playMode.name,

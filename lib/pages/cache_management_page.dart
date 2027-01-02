@@ -99,6 +99,7 @@ class _CacheManagementPageState extends State<CacheManagementPage> {
         
         if (mounted) {
           await _loadImageCacheSize();
+          if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('图片缓存已清除')),
           );

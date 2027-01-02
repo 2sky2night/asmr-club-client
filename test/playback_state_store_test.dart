@@ -16,6 +16,7 @@ void main() {
     test('returns defaults when no playback state was saved', () async {
       final snapshot = await PlaybackStateStore().load();
 
+      expect(snapshot.playlistId, isNull);
       expect(snapshot.trackPath, isNull);
       expect(snapshot.position, Duration.zero);
       expect(snapshot.playMode, PlayMode.listLoop);
@@ -25,6 +26,7 @@ void main() {
       final store = PlaybackStateStore();
       await store.save(
         const PlaybackSnapshot(
+          playlistId: 12,
           trackPath: '/storage/emulated/0/Music/entry/audio.m4s',
           position: Duration(minutes: 12, seconds: 34, milliseconds: 567),
           playMode: PlayMode.listOrder,
@@ -33,6 +35,7 @@ void main() {
 
       final snapshot = await store.load();
 
+      expect(snapshot.playlistId, 12);
       expect(snapshot.trackPath, '/storage/emulated/0/Music/entry/audio.m4s');
       expect(
         snapshot.position,
