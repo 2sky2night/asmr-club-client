@@ -58,7 +58,7 @@ Feel free to report issues or suggest ideas through [GitHub Issues](https://gith
 
 ## 📋 Version & Changelog
 
-**Current version:** `0.5.0+6` (v0.5.0)
+**Current version:** `0.6.0+7` (v0.6.0)
 
 See [CHANGELOG.md](CHANGELOG.md) for the full changelog.
 
