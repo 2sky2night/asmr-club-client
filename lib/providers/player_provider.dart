@@ -6,15 +6,12 @@ import 'package:flutter/services.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import '../models/music.dart';
+import '../models/playback_snapshot.dart';
 import '../services/database_service.dart';
 import '../services/diagnostics/diagnostic_logger.dart';
+import '../services/playback_state_store.dart';
 
-/// 播放模式枚举
-enum PlayMode {
-  singleLoop, // 单曲循环
-  listOrder,  // 列表顺序播放
-  listLoop,   // 列表循环播放
-}
+export '../models/playback_snapshot.dart' show PlayMode;
 
 Future<PlayerProvider> initAudioService() async {
   final logger = DiagnosticLogger.instance;
@@ -28,6 +25,7 @@ Future<PlayerProvider> initAudioService() async {
         androidNotificationOngoing: true,
       ),
     );
+    await player.initialization;
     logger.info('playback.audio_service.init.succeeded');
     return player;
   } catch (error, stackTrace) {
@@ -44,11 +42,16 @@ Future<PlayerProvider> initAudioService() async {
 class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
   final AudioPlayer _audioPlayer = AudioPlayer();
   final DatabaseService _dbService = DatabaseService();
+  final PlaybackStateStore _playbackStateStore;
 
   List<Music> _playlist = [];
   int _currentIndex = -1;
   PlayMode _playMode = PlayMode.listLoop;
   bool _isImmersive = false;
+  bool _isRestoringPlayback = true;
+  bool _hasPlaybackInteraction = false;
+  Timer? _playbackSaveTimer;
+  late final Future<void> initialization;
   final List<StreamSubscription<dynamic>> _diagnosticSubscriptions = [];
   
   // 搜索相关状态
@@ -68,9 +71,11 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
   String get searchKeyword => _searchKeyword;
   List<Music> get displayPlaylist => _searchKeyword.isEmpty ? _playlist : _filteredPlaylist;
 
-  PlayerProvider() {
+  PlayerProvider({PlaybackStateStore? playbackStateStore})
+      : _playbackStateStore =
+            playbackStateStore ?? PlaybackStateStore() {
     _initPlayer();
-    loadPlaylist();
+    initialization = _initializePlaybackState();
   }
 
   /// 初始化播放器监听
@@ -106,7 +111,8 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
           'durationMs': _audioPlayer.duration?.inMilliseconds,
         },
       );
-      if (state.processingState == ProcessingState.completed) {
+      if (state.processingState == ProcessingState.completed &&
+          !_isRestoringPlayback) {
         _handleSongCompleted();
       }
       _updateMediaItem();
@@ -147,6 +153,12 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
       playbackState.add(playbackState.value.copyWith(
         updatePosition: position,
       ));
+    });
+
+    _playbackSaveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!_isRestoringPlayback && _audioPlayer.playing) {
+        unawaited(savePlaybackState());
+      }
     });
   }
 
@@ -224,6 +236,118 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
     }
   }
 
+  Future<void> _initializePlaybackState() async {
+    final logger = DiagnosticLogger.instance;
+    var snapshot = const PlaybackSnapshot();
+
+    try {
+      snapshot = await _playbackStateStore.load();
+    } catch (error, stackTrace) {
+      logger.warning(
+        'playback.state.load_failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+
+    if (!_hasPlaybackInteraction) {
+      _applyPlayMode(snapshot.playMode);
+    }
+
+    try {
+      await loadPlaylist();
+      final trackPath = snapshot.trackPath;
+      if (_hasPlaybackInteraction || trackPath == null) {
+        return;
+      }
+
+      final index = _playlist.indexWhere((music) => music.path == trackPath);
+      if (index < 0) {
+        return;
+      }
+
+      final loaded = await _loadTrackAt(
+        index: index,
+        initialPosition: snapshot.position,
+        autoplay: false,
+      );
+      if (loaded) {
+        logger.info(
+          'playback.state.restored',
+          data: <String, Object?>{
+            'index': index,
+            'positionMs': _audioPlayer.position.inMilliseconds,
+            'playMode': _playMode.name,
+            'mediaHash': logger.pathHash(trackPath),
+          },
+        );
+      } else {
+        _currentIndex = -1;
+        notifyListeners();
+      }
+    } catch (error, stackTrace) {
+      logger.error(
+        'playback.state.restore_failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    } finally {
+      _isRestoringPlayback = false;
+    }
+  }
+
+  void _applyPlayMode(PlayMode mode) {
+    _playMode = mode;
+    late LoopMode loopMode;
+    switch (mode) {
+      case PlayMode.singleLoop:
+        loopMode = LoopMode.one;
+        break;
+      case PlayMode.listOrder:
+        loopMode = LoopMode.off;
+        break;
+      case PlayMode.listLoop:
+        loopMode = LoopMode.all;
+        break;
+    }
+    unawaited(_setLoopMode(loopMode));
+  }
+
+  Future<void> _setLoopMode(LoopMode loopMode) async {
+    try {
+      await _audioPlayer.setLoopMode(loopMode);
+    } catch (error, stackTrace) {
+      DiagnosticLogger.instance.warning(
+        'playback.loop_mode.failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  Future<void> savePlaybackState() async {
+    if (_isRestoringPlayback && !_hasPlaybackInteraction) {
+      return;
+    }
+
+    final music = currentMusic;
+    final snapshot = PlaybackSnapshot(
+      trackPath: music?.path,
+      position: music == null ? Duration.zero : _audioPlayer.position,
+      playMode: _playMode,
+    );
+
+    try {
+      await _playbackStateStore.save(snapshot);
+    } catch (error, stackTrace) {
+      DiagnosticLogger.instance.warning(
+        'playback.state.save_failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
   /// 加载播放列表
   Future<void> loadPlaylist() async {
     final logger = DiagnosticLogger.instance;
@@ -254,7 +378,7 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
   Future<void> playAt(int index) async {
     if (index < 0 || index >= _playlist.length) return;
 
-    _currentIndex = index;
+    _hasPlaybackInteraction = true;
     final music = _playlist[index];
     final logger = DiagnosticLogger.instance;
     final mediaHash = logger.pathHash(music.path);
@@ -267,7 +391,30 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
         'playMode': _playMode.name,
       },
     );
-    
+
+    final loaded = await _loadTrackAt(
+      index: index,
+      initialPosition: Duration.zero,
+      autoplay: true,
+    );
+    if (loaded) {
+      await savePlaybackState();
+    }
+  }
+
+  Future<bool> _loadTrackAt({
+    required int index,
+    required Duration initialPosition,
+    required bool autoplay,
+  }) async {
+    if (index < 0 || index >= _playlist.length) return false;
+
+    _currentIndex = index;
+    final music = _playlist[index];
+    final logger = DiagnosticLogger.instance;
+    final mediaHash = logger.pathHash(music.path);
+    var loaded = false;
+
     try {
       // 【核心修复】通过原生层获取可播放的 Uri
       String? uriString;
@@ -297,6 +444,7 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
         );
       }
 
+      Duration? duration;
       if (uriString != null && uriString.isNotEmpty) {
         // 如果是 content:// URI，使用 AudioSource.uri
         final uri = Uri.parse(uriString);
@@ -308,8 +456,7 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
             'scheme': uri.scheme,
           },
         );
-        final duration =
-            await _audioPlayer.setAudioSource(AudioSource.uri(uri));
+        duration = await _audioPlayer.setAudioSource(AudioSource.uri(uri));
         logger.info(
           'playback.source.ready',
           data: <String, Object?>{
@@ -327,7 +474,7 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
             'sourceType': 'file',
           },
         );
-        final duration = await _audioPlayer.setFilePath(music.path);
+        duration = await _audioPlayer.setFilePath(music.path);
         logger.info(
           'playback.source.ready',
           data: <String, Object?>{
@@ -337,16 +484,26 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
           },
         );
       }
-      
-      logger.info(
-        'playback.play.request',
-        data: <String, Object?>{'mediaHash': mediaHash},
+      final targetPosition = _clampPlaybackPosition(
+        initialPosition,
+        duration,
       );
-      await _audioPlayer.play();
-      logger.info(
-        'playback.play.started',
-        data: <String, Object?>{'mediaHash': mediaHash},
-      );
+      if (targetPosition > Duration.zero) {
+        await _audioPlayer.seek(targetPosition);
+      }
+
+      if (autoplay) {
+        logger.info(
+          'playback.play.request',
+          data: <String, Object?>{'mediaHash': mediaHash},
+        );
+        await _audioPlayer.play();
+        logger.info(
+          'playback.play.started',
+          data: <String, Object?>{'mediaHash': mediaHash},
+        );
+      }
+      loaded = true;
     } catch (error, stackTrace) {
       logger.error(
         'playback.play_at.failed',
@@ -361,10 +518,21 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
       );
     }
     notifyListeners();
+    return loaded;
+  }
+
+  Duration _clampPlaybackPosition(Duration position, Duration? duration) {
+    if (position <= Duration.zero) return Duration.zero;
+    if (duration != null && duration > Duration.zero && position >= duration) {
+      final adjusted = duration - const Duration(seconds: 1);
+      return adjusted.isNegative ? Duration.zero : adjusted;
+    }
+    return position;
   }
 
   /// 播放/暂停切换
   Future<void> togglePlayPause() async {
+    _hasPlaybackInteraction = true;
     DiagnosticLogger.instance.info(
       'playback.toggle_play_pause',
       data: <String, Object?>{
@@ -381,6 +549,7 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
         await _audioPlayer.play();
       }
     }
+    await savePlaybackState();
     notifyListeners();
   }
 
@@ -412,25 +581,43 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
 
   /// 切换播放模式
   void togglePlayMode() {
+    _hasPlaybackInteraction = true;
+    late PlayMode nextMode;
     switch (_playMode) {
       case PlayMode.singleLoop:
-        _playMode = PlayMode.listOrder;
-        _audioPlayer.setLoopMode(LoopMode.off);
+        nextMode = PlayMode.listOrder;
         break;
       case PlayMode.listOrder:
-        _playMode = PlayMode.listLoop;
-        _audioPlayer.setLoopMode(LoopMode.all);
+        nextMode = PlayMode.listLoop;
         break;
       case PlayMode.listLoop:
-        _playMode = PlayMode.singleLoop;
-        _audioPlayer.setLoopMode(LoopMode.one);
+        nextMode = PlayMode.singleLoop;
         break;
     }
+    _applyPlayMode(nextMode);
     DiagnosticLogger.instance.info(
       'playback.mode.changed',
       data: <String, Object?>{'playMode': _playMode.name},
     );
+    unawaited(savePlaybackState());
     notifyListeners();
+  }
+
+  Future<void> seekTo(
+    Duration position, {
+    bool persist = true,
+  }) async {
+    if (currentMusic == null) return;
+
+    _hasPlaybackInteraction = true;
+    final targetPosition = _clampPlaybackPosition(
+      position,
+      _audioPlayer.duration,
+    );
+    await _audioPlayer.seek(targetPosition);
+    if (persist) {
+      await savePlaybackState();
+    }
   }
 
   /// 处理歌曲播放完成
@@ -491,6 +678,7 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
 
   @override
   Future<void> play() async {
+    _hasPlaybackInteraction = true;
     DiagnosticLogger.instance.info(
       'playback.control.play',
       data: <String, Object?>{'index': _currentIndex},
@@ -504,10 +692,12 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
         MediaControl.skipToNext,
       ],
     ));
+    await savePlaybackState();
   }
 
   @override
   Future<void> pause() async {
+    _hasPlaybackInteraction = true;
     DiagnosticLogger.instance.info(
       'playback.control.pause',
       data: <String, Object?>{'index': _currentIndex},
@@ -521,6 +711,7 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
         MediaControl.skipToNext,
       ],
     ));
+    await savePlaybackState();
   }
 
   @override
@@ -536,6 +727,8 @@ class PlayerProvider extends BaseAudioHandler with ChangeNotifier {
   @override
   void dispose() {
     DiagnosticLogger.instance.info('playback.player.dispose');
+    _playbackSaveTimer?.cancel();
+    unawaited(savePlaybackState());
     for (final subscription in _diagnosticSubscriptions) {
       subscription.cancel();
     }

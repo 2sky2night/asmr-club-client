@@ -65,6 +65,7 @@ Future<void> main() async {
     );
     // 即使音频服务初始化失败，也尝试启动应用
     final player = PlayerProvider();
+    await player.initialization;
     runApp(
       MultiProvider(
         providers: [
@@ -108,6 +109,10 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     );
     if (state == AppLifecycleState.resumed) {
       unawaited(DiagnosticService.instance.retryPendingUploads());
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(context.read<PlayerProvider>().savePlaybackState());
     }
   }
 
@@ -224,6 +229,7 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
             );
             
             if (shouldPop == true) {
+              await player.savePlaybackState();
               SystemNavigator.pop();
             }
           },

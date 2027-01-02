@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -89,7 +91,19 @@ class ImmersivePlayer extends StatelessWidget {
                           value: position.inSeconds.toDouble(),
                           max: duration.inSeconds > 0 ? duration.inSeconds.toDouble() : 1.0,
                           onChanged: (value) {
-                            player.audioPlayer.seek(Duration(seconds: value.toInt()));
+                            unawaited(
+                              player.seekTo(
+                                Duration(seconds: value.toInt()),
+                                persist: false,
+                              ),
+                            );
+                          },
+                          onChangeEnd: (value) {
+                            unawaited(
+                              player.seekTo(
+                                Duration(seconds: value.toInt()),
+                              ),
+                            );
                           },
                         ),
                       ),
