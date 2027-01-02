@@ -55,10 +55,14 @@ dependencies:
   crypto: ^3.0.6
   share_plus: ^10.1.4
   path: ^1.9.1
+  fluttertoast: ^8.2.12
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  integration_test:
+    sdk: flutter
+  sqflite_common_ffi: ^2.3.4
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is

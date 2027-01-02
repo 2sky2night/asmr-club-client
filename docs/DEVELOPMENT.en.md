@@ -43,6 +43,10 @@ python -m unittest discover -s tool -p "test_*.py" -v
 
 After changing native code, verify directory selection, scanning, and playback on an Android device or emulator.
 
+On Windows, run the isolated local Android integration suite with the PowerShell command below. It generates silent test audio in app-private storage and uses a separate application ID, without changing the installed app's data. See [test instructions](../test/maestro/README.md) for dependencies, reports and limitations, including the system directory picker. The suite is not integrated into CI.
+
+    .\tool\run_maestro.ps1 -Device emulator-5554
+
 ## Project Structure
 
 ```text
@@ -83,8 +87,8 @@ android/app/src/main/kotlin/com/example/asmr_club_client/
 ### Data and State
 
 - `lib/models/music.dart`: the `Music` model has `id`, `title`, `path`, `coverUrl`, and `author`, and converts between SQLite maps and objects.
-- `lib/services/database_service.dart`: singleton `DatabaseService`; database `asmr_club.db` is currently at version 2; the `music` table deduplicates by `path`, and `search_history` stores search history. When changing the schema, bump the database version and add an `onUpgrade` migration.
-- `lib/providers/player_provider.dart`: `PlayerProvider` extends both `BaseAudioHandler` and `ChangeNotifier`, managing the playlist, current index, playback mode, search, immersive state, and the system notification's `playbackState`/`mediaItem`.
+- `lib/services/database_service.dart`: singleton `DatabaseService`; database `asmr_club.db` is currently at version 3. The `music` table deduplicates by `path`, `playlists` and `playlist_music` store playlists and membership, and `search_history` stores search history. The upgrade adds existing tracks to the scan playlist; schema changes require an `onUpgrade` migration.
+- `lib/providers/player_provider.dart`: `PlayerProvider` extends both `BaseAudioHandler` and `ChangeNotifier`, maintaining separate browsed and playback playlists, the current index, playback mode, search, immersive state, and system notification.
 - `lib/providers/theme_provider.dart`: the theme mode is stored in `SharedPreferences` under `isDarkMode`, defaulting to light mode.
 
 ### Scan Flow

@@ -1,0 +1,26 @@
+appId: ${APP_ID}
+---
+- launchApp
+- tapOn: "打开菜单"
+- tapOn: "歌单列表"
+- assertVisible: "文件扫描歌单"
+- tapOn: "新建歌单"
+- tapOn:
+    id: "playlist-name-input"
+- inputText: "${TEST_PLAYLIST}"
+- tapOn: "创建"
+- assertVisible: "${TEST_PLAYLIST}"
+- tapOn: "新建歌单"
+- tapOn:
+    id: "playlist-name-input"
+- inputText: "${TEST_PLAYLIST}"
+- tapOn: "创建"
+- assertVisible: "歌单名称已存在"
+- tapOn: "取消"
+- tapOn:
+    text: "删除歌单"
+    childOf:
+      id: "playlist-delete-${TEST_PLAYLIST}"
+- assertVisible: "删除歌单"
+- tapOn: "删除"
+- assertNotVisible: "${TEST_PLAYLIST}"

@@ -87,6 +87,7 @@ flutter build apk --release
 
 ## 测试与已知现状
 
+- 模型每次生成或修改代码后，提交前必须先在本机 Android 模拟器上完成一轮端到端自测，覆盖本次功能主流程及相关关键回归；`flutter analyze`、`flutter test` 和构建成功不能替代模拟器自测。若模拟器或运行环境不可用，必须明确说明阻塞原因和未验证项，不得声称已完成端到端自测。
 - 当前 Dart 测试主要覆盖诊断日志，`tool/` 下另有发布工具测试；不要把“现有测试通过”当作完整功能验证。改动核心逻辑时，优先补充针对性的单元/Widget 测试，并在有 Flutter SDK 的环境中运行 `flutter analyze` 和 `flutter test`。
 - `tool/test_release_tools.py` 覆盖正式版升版、体验版创建/递增、转正、标签校验与发布说明提取；改动 `tool/release_tools.py` 或 `.github/workflows/release.yml` 时必须保持其通过。
 - 用户向 README（`README.md` / `README.en.md`）、开发者文档（`docs/DEVELOPMENT.md` / `docs/DEVELOPMENT.en.md`）和旧版项目说明可能滞后于源码（例如扫描深度、路径去重实现、版本号等）；发生冲突时以当前代码和 `pubspec.yaml` 为准，并顺手修正相关文档。
